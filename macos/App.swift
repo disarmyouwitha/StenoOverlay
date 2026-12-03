@@ -26,8 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.delegate = self
         let content = NSHostingView(rootView: PracticeView(
             session: session,
-            hide: { [weak self] in self?.hideOverlay() },
-            setOpacity: { [weak self] in self?.panel.alphaValue = $0 }
+            hide: { [weak self] in self?.hideOverlay() }
         ))
         content.sizingOptions = []
         panel.contentView = content

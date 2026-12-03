@@ -9,7 +9,7 @@ Open `build/Steno Overlay.app` on macOS 14 or later. The floating panel opens at
 - **Common words** draws 10, 20, or 50 prompts from the top 300, 500, or 1,000 words. Up to a third of a round revisits trouble words from the selected pool. **Rhyme** groups 30 prompts by sound. **Trouble words** gives you a focused round drawn from your practice history. **Restart** generates a fresh round.
 - Open **Steno → Practice Progress…** in the Mac menu bar to see first-try accuracy, strong words, and words that need review in a separate window. The app saves first tries, misses, and response times locally.
 - **Text** accepts translations from Plover or your writer’s onboard dictionary. Click the text area and write.
-- Drag the title to move the panel, either bottom corner to resize it, and the **Opacity** slider to adjust how much of the video shows through.
+- Drag the title to move the panel and either bottom corner to resize it. The **Opacity** slider fades the panel and controls while keeping green lettering fully visible.
 - The panel floats above Safari in a regular window and is configured to follow fullscreen Spaces. Use Safari’s playback controls normally and click the panel to resume writing. The panel only receives keystrokes while it has focus.
 
 **Auto** can read several direct HID inputs alongside Plover’s log. Plover itself has one configured machine at a time in its standard setup.

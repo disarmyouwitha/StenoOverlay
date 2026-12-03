@@ -364,7 +364,6 @@ final class PracticePanel: NSPanel {
 struct PracticeView: View {
     @ObservedObject var session: PracticeSession
     let hide: () -> Void
-    let setOpacity: (Double) -> Void
     @AppStorage("panelOpacity") private var opacity = 0.94
     @FocusState private var writing: Bool
     @FocusState private var enteringAnswer: Bool
@@ -379,37 +378,37 @@ struct PracticeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            header.opacity(opacity)
             if session.mode == .drill {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        modePicker
+                        modePicker.opacity(opacity)
                         Spacer(minLength: 2)
-                        drillControls
+                        drillControls.opacity(opacity)
                     }
                     VStack(alignment: .leading, spacing: 7) {
-                        modePicker
+                        modePicker.opacity(opacity)
                         HStack {
                             Spacer(minLength: 0)
-                            drillControls
+                            drillControls.opacity(opacity)
                         }
                     }
                 }
             } else {
-                modePicker
+                modePicker.opacity(opacity)
             }
             modeContent
-            controlStrip
+            controlStrip.opacity(opacity)
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             RoundedRectangle(cornerRadius: 14)
-                .fill(Color(red: 0.08, green: 0.12, blue: 0.11))
+                .fill(Color(red: 0.08, green: 0.12, blue: 0.11).opacity(opacity))
         }
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(.white.opacity(0.20))
+                .strokeBorder(.white.opacity(0.20 * opacity))
                 .allowsHitTesting(false)
         }
         .environment(\.colorScheme, .dark)
@@ -424,7 +423,6 @@ struct PracticeView: View {
             try? await Task.sleep(for: .milliseconds(275))
             if !Task.isCancelled, draft == snapshot { submitDraft() }
         }
-        .onChange(of: opacity, initial: true) { _, value in setOpacity(value) }
         .task(id: activeLogURL) { await followPloverLog(at: activeLogURL) }
         .onChange(of: session.writerOptions, initial: true) { _, options in session.startWriters(options) }
         .onDisappear { session.stopWriters() }
@@ -479,13 +477,13 @@ struct PracticeView: View {
             HStack {
                 recentStrokes
                 Spacer(minLength: 0)
-                clearButton
+                clearButton.opacity(opacity)
             }
             .frame(height: 21)
         case .drill:
             drillView
         case .text:
-            textView
+            textView.opacity(opacity)
         }
     }
 
@@ -500,7 +498,7 @@ struct PracticeView: View {
             .labelsHidden()
             .controlSize(.mini)
             .accessibilityValue("\(Int((opacity * 100).rounded())) percent")
-            .help("Overlay opacity")
+            .help("Fade the panel and controls")
             .frame(maxWidth: 92)
             Spacer(minLength: 0)
             if session.mode != .text && !session.usesTypedWords {
@@ -573,10 +571,12 @@ struct PracticeView: View {
                     Text(error).font(.caption).foregroundStyle(.orange)
                 }
             }
+            .opacity(opacity)
         } else {
             Text(inputStatus)
                 .font(.caption)
                 .foregroundStyle(session.capturing ? mint : .secondary)
+                .opacity(session.capturing ? 1 : opacity)
                 .lineLimit(1)
         }
     }
@@ -617,6 +617,7 @@ struct PracticeView: View {
                             .frame(height: rowIndex == 0 ? height * 0.65 : height)
                             .foregroundStyle(active ? .black : .white)
                             .background(active ? mint : .white.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                            .opacity(opacity)
                         }
                     }
                     .padding(.horizontal, rowIndex == 3 ? geometry.size.width * 0.23 : 0)
@@ -625,12 +626,12 @@ struct PracticeView: View {
             }
             .padding(7)
         }
-        .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
+        .background(.black.opacity(0.32 * opacity), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var drillView: some View {
         VStack(alignment: .leading, spacing: 7) {
-            drillSettings
+            drillSettings.opacity(opacity)
             VStack(spacing: 4) {
                 if let prompt = session.run.current {
                     Text(prompt.cue)
@@ -639,13 +640,14 @@ struct PracticeView: View {
                     if let miss = session.run.missedStroke {
                         Text(session.usesTypedWords ? "Got “\(miss)”. Try the word again." : "You stroked \(miss). Try \(prompt.outline).")
                             .foregroundStyle(.orange)
+                            .opacity(opacity)
                             .font(.caption)
                             .lineLimit(1)
                     }
                 } else if session.run.prompts.isEmpty {
-                    Text("No trouble words yet").font(.headline)
+                    Text("No trouble words yet").font(.headline).opacity(opacity)
                     Text("Try Common words or Rhyme to build a practice history.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary).opacity(opacity)
                 } else {
                     Text("Round complete").font(.title3.bold()).foregroundStyle(mint)
                 }
@@ -653,13 +655,14 @@ struct PracticeView: View {
                     Text("\(session.run.completed)/\(session.run.prompts.count) · \(session.run.firstTry) first try · \(session.run.attempts) attempts")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .opacity(opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
+            .background(.black.opacity(0.32 * opacity), in: RoundedRectangle(cornerRadius: 8))
 
             if session.usesTypedWords && session.run.current != nil {
-                answerField
+                answerField.opacity(opacity)
             } else if session.run.current != nil {
                 inputFeedback
             }
@@ -736,7 +739,7 @@ struct PracticeView: View {
 
     @ViewBuilder private var recentStrokes: some View {
         if session.recent.isEmpty {
-            Text("Recent strokes appear here").font(.caption).foregroundStyle(.secondary)
+            Text("Recent strokes appear here").font(.caption).foregroundStyle(.secondary).opacity(opacity)
         } else {
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
@@ -744,9 +747,10 @@ struct PracticeView: View {
                         Text(stroke.outline)
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(index == 0 ? mint : .white)
+                            .opacity(index == 0 ? 1 : opacity)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                            .background(.white.opacity(0.10 * opacity), in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
             }
