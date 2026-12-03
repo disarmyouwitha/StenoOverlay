@@ -7,7 +7,7 @@ Open `build/Steno Overlay.app` on macOS 14 or later. The floating panel opens at
 - **Keys** displays the steno layout and keeps the most recent stroke lit. The layout follows Plover’s selected steno system and shows the upper-left key as `#` for Lapwing.
 - **Drill** includes **Both hands** (50 single keys, 25 per hand), **Finger drills** (20 shuffled chords), vowel chords, and one-stroke words.
 - **Common words** draws 10, 20, or 50 prompts from the top 300, 500, or 1,000 words. Up to a third of a round revisits trouble words from the selected pool. **Rhyme** groups 30 prompts by sound. **Trouble words** gives you a focused round drawn from your practice history. **Restart** generates a fresh round.
-- **Progress** shows first-try accuracy by round and lists strong words and words that need review. The overlay saves first tries, misses, and response times locally. It uses recent misses and slower answers to identify trouble words.
+- Open **Steno → Practice Progress…** in the Mac menu bar to see first-try accuracy, strong words, and words that need review in a separate window. The app saves first tries, misses, and response times locally.
 - **Text** accepts translations from Plover or your writer’s onboard dictionary. Click the text area and write.
 - Drag the title to move the panel, either bottom corner to resize it, and the **Opacity** slider to adjust how much of the video shows through.
 - The panel floats above Safari in a regular window and is configured to follow fullscreen Spaces. Use Safari’s playback controls normally and click the panel to resume writing. The panel only receives keystrokes while it has focus.
@@ -15,9 +15,9 @@ Open `build/Steno Overlay.app` on macOS 14 or later. The floating panel opens at
 **Auto** can read several direct HID inputs alongside Plover’s log. Plover itself has one configured machine at a time in its standard setup.
 
 - **Plover HID** connects directly to each writer in that protocol mode. On Steno Squid, use the keyboard’s **Plover HID** layer for raw strokes. The overlay can read it with Plover closed.
-- **Javelin tape** connects through the HID paper tape on firmware that exposes it. Steno Squid’s onboard Javelin firmware keeps stroke events internal and rejects that subscription.
+- **Javelin** reads either an exposed HID paper tape or the literal outlines typed by the writer. Steno Squid’s onboard firmware keeps its paper tape internal.
 - **Common words**, **Rhyme**, and **Trouble words** accept ordinary text from onboard Javelin or Plover. Click the answer field and write the prompted word. The app checks it after a brief pause or when you press Return.
-- For raw **Keys** and chord drills with onboard Javelin, select **Typed outlines** and set the writer to emit literal outlines. Steno Squid supports that output when its onboard dictionaries are disabled. With dictionaries enabled, a word can have several possible outlines, so the overlay scores the word without guessing a chord.
+- In **Auto**, click **Keys** or a chord drill and write a literal outline such as `KAT`. The overlay assembles the characters from Javelin’s keyboard output and lights the corresponding steno keys. Choose **Typed outlines** to read literal input exclusively or accept lowercase outlines. Steno Squid can emit literal outlines with its onboard dictionaries disabled.
 - For a writer connected to **Plover** through Gemini PR or another host protocol, click **Enable Stroke Logging** if prompted. Plover saves strokes locally. The overlay reads new records while it has focus. You can turn logging off in Plover’s **Logging** settings.
 
 For direct QWERTY practice, select **Keyboard** and click the panel. Hold **W** and **R** together, then release to see `TH`. If Plover is intercepting that keyboard, select **Plover** instead.

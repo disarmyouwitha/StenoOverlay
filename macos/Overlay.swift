@@ -15,13 +15,14 @@ enum StrokeSource: String, CaseIterable {
     case javelin = "Javelin tape"
     case typedOutlines = "Typed outlines"
     case ploverHID = "Plover HID"
+
+    var label: String { self == .javelin ? "Javelin" : rawValue }
 }
 
 @MainActor
 final class PracticeSession: ObservableObject {
     @Published var mode = PracticeMode.keys {
         didSet {
-            showingProgress = false
             resetChord()
             resumeDrillTiming()
         }
@@ -29,6 +30,7 @@ final class PracticeSession: ObservableObject {
     @Published var source = StrokeSource(rawValue: UserDefaults.standard.string(forKey: "strokeInputSource") ?? "") ?? .automatic {
         didSet {
             UserDefaults.standard.set(source.rawValue, forKey: "strokeInputSource")
+            receivedTypedOutline = false
             resetChord()
         }
     }
@@ -52,18 +54,7 @@ final class PracticeSession: ObservableObject {
     }()
     @Published var drill = PracticeDrill.bothHands {
         didSet {
-            showingProgress = false
             restart()
-        }
-    }
-    @Published var showingProgress = false {
-        didSet {
-            if showingProgress {
-                resetChord()
-                stopWriters()
-            } else {
-                resumeDrillTiming()
-            }
         }
     }
     @Published var wordLimit = UserDefaults.standard.object(forKey: "drillWordLimit") as? Int ?? 300 {
@@ -87,6 +78,10 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var chordKeys = Set<String>()
     private lazy var recorder = ChordRecorder(lapwing: ploverSettings.usesLapwing)
     private var settleTask: Task<Void, Never>?
+    private var typedStream = TypedOutlineStream()
+    private var typedKeysDown = Set<UInt16>()
+    private var typedSettleTask: Task<Void, Never>?
+    @Published private(set) var receivedTypedOutline = false
     private var lastRelease: TimeInterval = 0
     private static let releaseGap: TimeInterval = 0.03
 
@@ -94,7 +89,7 @@ final class PracticeSession: ObservableObject {
     var usesTypedOutlines: Bool { mode != .text && !usesTypedWords && source == .typedOutlines }
 
     var usesPloverLog: Bool {
-        if showingProgress || usesTypedWords || usesTypedOutlines { return false }
+        if usesTypedWords || usesTypedOutlines { return false }
         if source == .plover { return true }
         guard source == .automatic,
               ploverSettings.usesWriter || ploverSettings.usesStrokeLog || logOverride != nil else { return false }
@@ -103,7 +98,7 @@ final class PracticeSession: ObservableObject {
     }
 
     var usesKeyboardInput: Bool {
-        if showingProgress || usesTypedWords || usesTypedOutlines { return false }
+        if usesTypedWords || usesTypedOutlines { return false }
         if source == .keyboard { return true }
         return source == .automatic && !usesPloverLog
             && writerStatus.hidWriters == 0 && writerStatus.javelinWriters == 0
@@ -111,7 +106,7 @@ final class PracticeSession: ObservableObject {
     }
 
     var writerOptions: WriterHIDFeed.Options? {
-        guard mode != .text, !showingProgress, !usesTypedWords, !usesTypedOutlines, capturing else { return nil }
+        guard mode != .text, !usesTypedWords, capturing else { return nil }
         let hid = source == .automatic || source == .ploverHID
         let javelin = source == .automatic || source == .javelin
         guard hid || javelin else { return nil }
@@ -195,7 +190,7 @@ final class PracticeSession: ObservableObject {
     }
 
     @discardableResult func submitPracticeAnswer(_ answer: String) -> Bool {
-        guard mode == .drill, !showingProgress, let attempt = run.submit(answer) else { return false }
+        guard mode == .drill, let attempt = run.submit(answer) else { return false }
         if let word = attempt.prompt.word {
             progress.record(word: word, correct: attempt.correct, onFirstTry: attempt.firstTry, elapsed: attempt.elapsed)
         }
@@ -205,31 +200,83 @@ final class PracticeSession: ObservableObject {
         }
         if attempt.prompt.word != nil || run.current == nil { progress.save() }
         return attempt.correct
-
     }
 
     @discardableResult func submitTypedInput(_ text: String) -> Bool {
-        guard !showingProgress, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
-        if usesTypedWords {
-            let answer = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
-            return !answer.isEmpty && submitPracticeAnswer(answer)
-        }
-        if usesTypedOutlines, let stroke = StenoNotation.parse(token.uppercased()) {
-            accept(stroke)
+        guard usesTypedWords, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
+        let answer = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        return !answer.isEmpty && submitPracticeAnswer(answer)
+    }
+
+    private func handleTypedOutlineEvent(_ event: NSEvent) -> Bool {
+        guard source == .automatic || source == .javelin || source == .typedOutlines else { return false }
+        if event.type == .keyUp { return typedKeysDown.remove(event.keyCode) != nil }
+        if typedKeysDown.contains(event.keyCode) { return true }
+        guard event.keyCode != UInt16(kVK_Tab), event.keyCode != UInt16(kVK_Escape) else { return false }
+
+        // Where Plover supplies a raw stroke, its synthetic text is a second representation of it.
+        if usesPloverLog, hasPloverLog,
+           let eventPID = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
+           eventPID > 0, eventPID <= Int64(Int32.max),
+           NSRunningApplication(processIdentifier: Int32(eventPID))?.bundleIdentifier == PloverSettings.bundleIdentifier {
             return true
         }
-        return false
+
+        let characters = event.characters ?? ""
+        let editing = event.keyCode == UInt16(kVK_Delete)
+        guard typedStream.hasPendingInput || (!editing && !characters.isEmpty && (
+            usesTypedOutlines || source == .javelin || !usesKeyboardInput
+            || TypedOutlineStream.startsOutline(characters)
+        )) else { return false }
+        guard editing || characters.contains(where: { character in
+            character.isWhitespace || (32...126).contains(character.asciiValue ?? 0)
+        }) else { return false }
+
+        typedKeysDown.insert(event.keyCode)
+        if event.isARepeat && !editing { return true }
+        if editing {
+            typedStream.deleteLastCharacter()
+        } else {
+            let strokes = typedStream.append(characters, allowLowercase: usesTypedOutlines)
+            for stroke in strokes { acceptTypedOutline(stroke) }
+        }
+
+        typedSettleTask?.cancel()
+        if typedStream.hasPendingInput {
+            typedSettleTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(240))
+                guard !Task.isCancelled else { return }
+                self?.finishTypedOutline()
+            }
+        }
+        return true
+    }
+
+    private func acceptTypedOutline(_ stroke: StenoStroke) {
+        receivedTypedOutline = true
+        accept(stroke)
+    }
+
+    private func finishTypedOutline() {
+        if let stroke = typedStream.finish(allowLowercase: usesTypedOutlines) {
+            acceptTypedOutline(stroke)
+        }
     }
 
     func resetChord() {
         settleTask?.cancel()
         settleTask = nil
+        typedSettleTask?.cancel()
+        typedSettleTask = nil
+        typedStream = TypedOutlineStream()
+        typedKeysDown.removeAll()
         recorder = ChordRecorder(lapwing: ploverSettings.usesLapwing)
         chordKeys.removeAll()
     }
 
     func suspendCapture() {
         if recorder.isComplete { finishChord() }
+        finishTypedOutline()
         capturing = false
         resetChord()
         stopWriters()
@@ -243,12 +290,13 @@ final class PracticeSession: ObservableObject {
     }
 
     func handleChordEvent(_ event: NSEvent) -> Bool {
-        guard mode != .text, !showingProgress, !usesTypedWords, !usesTypedOutlines,
+        guard mode != .text, !usesTypedWords,
               event.type == .keyDown || event.type == .keyUp else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
             resetChord()
             return false
         }
+        if handleTypedOutlineEvent(event) { return true }
         if !usesKeyboardInput {
             // The writer feed supplies outlines. Keep any translated keys out of these views.
             return event.keyCode != UInt16(kVK_Tab) && event.keyCode != UInt16(kVK_Escape)
@@ -299,6 +347,7 @@ final class PracticePanel: NSPanel {
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .ignoresCycle]
         hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = false
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
@@ -321,7 +370,6 @@ struct PracticeView: View {
     @FocusState private var enteringAnswer: Bool
     @State private var draft = ""
     @State private var evaluatedDraft = ""
-    @State private var invalidOutline = false
     @State private var receivedPloverStroke = false
     private let mint = Color(red: 0.61, green: 0.92, blue: 0.76)
 
@@ -371,7 +419,6 @@ struct PracticeView: View {
         }
         .onChange(of: session.roundVersion) { _, _ in resetAnswer() }
         .onChange(of: session.source) { _, _ in resetAnswer() }
-        .onChange(of: draft) { _, value in consumeFinishedOutlines(value) }
         .task(id: draft) {
             let snapshot = draft
             try? await Task.sleep(for: .milliseconds(275))
@@ -403,7 +450,6 @@ struct PracticeView: View {
             }
             .labelsHidden()
             Button("Restart") {
-                session.showingProgress = false
                 session.restart()
             }
         }
@@ -430,7 +476,6 @@ struct PracticeView: View {
         switch session.mode {
         case .keys:
             chordPad
-            if session.usesTypedOutlines { answerField }
             HStack {
                 recentStrokes
                 Spacer(minLength: 0)
@@ -438,7 +483,7 @@ struct PracticeView: View {
             }
             .frame(height: 21)
         case .drill:
-            if session.showingProgress { progressView } else { drillView }
+            drillView
         case .text:
             textView
         }
@@ -461,7 +506,7 @@ struct PracticeView: View {
             if session.mode != .text && !session.usesTypedWords {
                 Picker("Stroke input", selection: $session.source) {
                     ForEach(StrokeSource.allCases, id: \.self) { source in
-                        Text(source.rawValue).tag(source)
+                        Text(source.label).tag(source)
                     }
                 }
                 .labelsHidden()
@@ -486,13 +531,11 @@ struct PracticeView: View {
     }
 
     private var inputStatus: String {
-        if session.usesTypedOutlines {
-            return invalidOutline ? "Expected an outline such as TK-PB." : "Set Javelin to output literal outlines."
-        }
         if !session.capturing { return "Click the panel to capture strokes." }
+        if session.usesTypedOutlines || session.receivedTypedOutline { return "Listening for typed outlines such as KAT." }
         let writers = session.writerStatus
         if writers.unavailableJavelin > 0 {
-            if session.source == .javelin { return "Onboard text works in word drills. For raw strokes, use HID." }
+            if session.source == .javelin { return "Waiting for a typed outline such as KAT." }
         }
         let direct = writers.hidWriters + writers.javelinWriters
         if direct > 0 {
@@ -615,7 +658,7 @@ struct PracticeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
 
-            if (session.usesTypedWords || session.usesTypedOutlines) && session.run.current != nil {
+            if session.usesTypedWords && session.run.current != nil {
                 answerField
             } else if session.run.current != nil {
                 inputFeedback
@@ -641,13 +684,12 @@ struct PracticeView: View {
                 .fixedSize()
             }
             Spacer(minLength: 0)
-            Button("Progress") { session.showingProgress = true }
         }
         .controlSize(.small)
     }
 
     private var answerField: some View {
-        TextField(session.usesTypedWords ? "Write with Javelin or Plover" : "Write a literal steno outline", text: $draft)
+        TextField("Write with Javelin or Plover", text: $draft)
             .font(.system(.body, design: .monospaced))
             .autocorrectionDisabled()
             .focused($enteringAnswer)
@@ -657,98 +699,14 @@ struct PracticeView: View {
     private func resetAnswer() {
         draft = ""
         evaluatedDraft = ""
-        invalidOutline = false
-        enteringAnswer = !session.showingProgress && (session.usesTypedWords || session.usesTypedOutlines)
-    }
-
-    private func consumeFinishedOutlines(_ value: String) {
-        guard session.usesTypedOutlines, !session.showingProgress else { return }
-        let tokens = value.split(whereSeparator: \.isWhitespace)
-        guard !tokens.isEmpty else { return }
-        let endsWithSeparator = value.last?.isWhitespace == true
-        let complete = endsWithSeparator ? tokens[...] : tokens.dropLast()
-        guard !complete.isEmpty else { return }
-        for token in complete {
-            invalidOutline = !session.submitTypedInput(String(token))
-        }
-        evaluatedDraft = ""
-        draft = endsWithSeparator ? "" : String(tokens.last!)
+        enteringAnswer = session.usesTypedWords
     }
 
     private func submitDraft() {
-        guard !session.showingProgress, session.usesTypedWords || session.usesTypedOutlines,
-              draft != evaluatedDraft, draft.contains(where: { !$0.isWhitespace }) else { return }
+        guard session.usesTypedWords, draft != evaluatedDraft,
+              draft.contains(where: { !$0.isWhitespace }) else { return }
         evaluatedDraft = draft
-        if session.submitTypedInput(draft) {
-            resetAnswer()
-        } else {
-            invalidOutline = session.usesTypedOutlines
-        }
-    }
-
-    private var progressView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Practice progress").font(.headline)
-                Spacer()
-                Button("Back to drill") {
-                    session.showingProgress = false
-                    resetAnswer()
-                    session.resumeDrillTiming()
-                }
-                .controlSize(.small)
-            }
-            Text("\(session.progress.practicedCount) words practiced · \(session.progress.strong.count) strong · \(session.progress.trouble.count) to review")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !session.progress.trouble.isEmpty {
-                        wordRecords("Trouble words", records: session.progress.trouble)
-                    }
-                    if !session.progress.strong.isEmpty {
-                        wordRecords("Strong words", records: session.progress.strong)
-                    }
-                    if !session.progress.rounds.isEmpty {
-                        Text("Recent rounds").font(.caption.bold())
-                        ForEach(Array(session.progress.rounds.prefix(8).enumerated()), id: \.offset) { _, round in
-                            HStack {
-                                Text(round.template)
-                                Spacer()
-                                Text("\(round.accuracy)% first try")
-                                    .foregroundStyle(.secondary)
-                                Text(round.date, format: .dateTime.month(.abbreviated).day())
-                                    .foregroundStyle(.secondary)
-                            }.font(.caption)
-                        }
-                    }
-                    if session.progress.rounds.isEmpty && session.progress.practicedCount == 0 {
-                        Text("Complete a round to see your progress here.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private func wordRecords(_ title: String, records: [(word: String, record: WordRecord)]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.bold())
-            ForEach(Array(records.prefix(12).enumerated()), id: \.offset) { _, item in
-                HStack {
-                    Text(item.word)
-                    Spacer()
-                    Text("\(item.record.firstTry)/\(item.record.completed) first try · \(item.record.misses) misses")
-                        .foregroundStyle(.secondary)
-                    if item.record.completed > 0 {
-                        Text(item.record.usualSeconds, format: .number.precision(.fractionLength(1)))
-                            .foregroundStyle(.secondary)
-                        Text("s").foregroundStyle(.secondary)
-                    }
-                }.font(.caption)
-            }
-        }
+        if session.submitTypedInput(draft) { resetAnswer() }
     }
 
     private var textView: some View {

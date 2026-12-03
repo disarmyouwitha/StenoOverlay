@@ -16,6 +16,7 @@ struct StenoOverlayApp {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let session = PracticeSession()
     private var panel: PracticePanel!
+    private var progressWindow: NSWindow?
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
     private var hasPosition = false
@@ -38,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         toggleItem = menu.addItem(withTitle: "Show Overlay", action: #selector(toggleOverlay), keyEquivalent: "")
         toggleItem.target = self
+        let progress = menu.addItem(withTitle: "Practice Progress…", action: #selector(showProgress), keyEquivalent: "")
+        progress.target = self
         let log = menu.addItem(withTitle: "Choose Plover Stroke Log…", action: #selector(choosePloverLog), keyEquivalent: "")
         log.target = self
         menu.addItem(.separator())
@@ -86,6 +89,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.orderOut(nil)
         session.suspendCapture()
         toggleItem.title = "Show Overlay"
+    }
+
+    @objc private func showProgress() {
+        if progressWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 440),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered, defer: false
+            )
+            window.title = "Practice Progress"
+            window.contentMinSize = NSSize(width: 350, height: 280)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: PracticeProgressView(session: session))
+            window.center()
+            progressWindow = window
+        }
+        NSApp.activate()
+        progressWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func choosePloverLog() {
