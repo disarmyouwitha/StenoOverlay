@@ -1,0 +1,53 @@
+# Steno Overlay
+
+## Standalone Mac app
+
+Open `build/Steno Overlay.app` on macOS 14 or later. The floating panel opens at the upper right and **Steno** appears in the Mac menu bar. Use that menu to show, hide, or quit the app. If you already have an older version open, quit it from the menu and reopen the app.
+
+- **Keys** displays the steno layout and keeps the most recent stroke lit. The layout follows Plover’s selected steno system and shows the upper-left key as `#` for Lapwing.
+- **Drill** includes **Both hands** (50 single keys, 25 per hand), **Finger drills** (20 shuffled chords), vowel chords, and one-stroke words.
+- **Common words** draws 10, 20, or 50 prompts from the top 300, 500, or 1,000 words. Up to a third of a round revisits trouble words from the selected pool. **Rhyme** groups 30 prompts by sound. **Trouble words** gives you a focused round drawn from your practice history. **Restart** generates a fresh round.
+- **Progress** shows first-try accuracy by round and lists strong words and words that need review. The overlay saves first tries, misses, and response times locally. It uses recent misses and slower answers to identify trouble words.
+- **Text** accepts translations from Plover or your writer’s onboard dictionary. Click the text area and write.
+- Drag the title to move the panel, either bottom corner to resize it, and the **Opacity** slider to adjust how much of the video shows through.
+- The panel floats above Safari in a regular window and is configured to follow fullscreen Spaces. Use Safari’s playback controls normally and click the panel to resume writing. The panel only receives keystrokes while it has focus.
+
+**Auto** can read several direct HID inputs alongside Plover’s log. Plover itself has one configured machine at a time in its standard setup.
+
+- **Plover HID** connects directly to each writer in that protocol mode. On Steno Squid, use the keyboard’s **Plover HID** layer for raw strokes. The overlay can read it with Plover closed.
+- **Javelin tape** connects through the HID paper tape on firmware that exposes it. Steno Squid’s onboard Javelin firmware keeps stroke events internal and rejects that subscription.
+- **Common words**, **Rhyme**, and **Trouble words** accept ordinary text from onboard Javelin or Plover. Click the answer field and write the prompted word. The app checks it after a brief pause or when you press Return.
+- For raw **Keys** and chord drills with onboard Javelin, select **Typed outlines** and set the writer to emit literal outlines. Steno Squid supports that output when its onboard dictionaries are disabled. With dictionaries enabled, a word can have several possible outlines, so the overlay scores the word without guessing a chord.
+- For a writer connected to **Plover** through Gemini PR or another host protocol, click **Enable Stroke Logging** if prompted. Plover saves strokes locally. The overlay reads new records while it has focus. You can turn logging off in Plover’s **Logging** settings.
+
+For direct QWERTY practice, select **Keyboard** and click the panel. Hold **W** and **R** together, then release to see `TH`. If Plover is intercepting that keyboard, select **Plover** instead.
+
+Run `./macos/build.sh` from the project directory to rebuild the app with Xcode command-line tools.
+
+- [Bundled word and pronunciation data](macos/Resources/ATTRIBUTION.txt)
+- [Steno Jig drill reference](https://joshuagrams.github.io/steno-jig/form.html)
+- [Plover logging settings](https://plover.readthedocs.io/en/latest/api/config.html#logging)
+- [Javelin firmware](https://github.com/jthlim/javelin-steno)
+- [Steno Squid input modes](https://github.com/disarmyouwitha/StenoSquid)
+
+## Safari extension
+
+The project also includes a version that mounts inside the YouTube player. To try that version in Safari 27:
+
+1. In Safari, open **Settings → Advanced** and turn on **Show features for web developers**.
+2. In **Settings → Developer**, click **Add Temporary Extension…** and select this project's `extension` folder, the one containing `manifest.json`. Approve Safari’s prompt if it appears.
+3. Enable **Steno Overlay for YouTube** in **Settings → Extensions** if Safari asks, and allow it on `www.youtube.com`.
+4. Open or refresh a YouTube video. Click **Steno** in the top-right corner of the video.
+
+Safari removes temporary extensions after 24 hours or when you quit. You can add the same folder again.
+
+## Practice
+
+- **QWERTY chords** uses Plover's English stenotype layout. Click the pad, press a chord together, and release all of its keys to see the outline under the pad. Try holding **W** and **R** together, then releasing them to get `TH`. If Plover is capturing the same keyboard, disable its output while using this mode.
+- **Plover text** gives you a text box for your translations. Start Plover, enable its output, click inside the text box, and write with your steno setup.
+- Use **⛶** in the Steno panel to enter or exit fullscreen. **⇆** switches corners and **−** collapses the panel.
+
+Practice text and recent strokes stay in the current tab until you clear them or reload the page. The extension uses the standard YouTube watch and live player. Picture-in-Picture and embedded players are outside its scope.
+
+- [Apple’s instructions for running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
+- [Plover's English stenotype key map](https://github.com/opensteno/plover/blob/main/plover/system/english_stenotype.py)

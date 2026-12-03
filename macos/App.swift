@@ -1,0 +1,110 @@
+import AppKit
+import SwiftUI
+
+@main
+struct StenoOverlayApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let session = PracticeSession()
+    private var panel: PracticePanel!
+    private var statusItem: NSStatusItem!
+    private var toggleItem: NSMenuItem!
+    private var hasPosition = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        panel = PracticePanel(session: session)
+        panel.delegate = self
+        let content = NSHostingView(rootView: PracticeView(
+            session: session,
+            hide: { [weak self] in self?.hideOverlay() },
+            setOpacity: { [weak self] in self?.panel.alphaValue = $0 }
+        ))
+        content.sizingOptions = []
+        panel.contentView = content
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "Steno"
+        statusItem.button?.setAccessibilityLabel("Steno menu")
+
+        let menu = NSMenu()
+        toggleItem = menu.addItem(withTitle: "Show Overlay", action: #selector(toggleOverlay), keyEquivalent: "")
+        toggleItem.target = self
+        let log = menu.addItem(withTitle: "Choose Plover Stroke Log…", action: #selector(choosePloverLog), keyEquivalent: "")
+        log.target = self
+        menu.addItem(.separator())
+        let quit = menu.addItem(withTitle: "Quit Steno Overlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
+        statusItem.menu = menu
+        showOverlay()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showOverlay()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        session.stopWriters()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        session.reloadPloverSettings()
+        session.capturing = true
+        session.resumeDrillTiming()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        session.suspendCapture()
+    }
+
+    private func showOverlay() {
+        session.reloadPloverSettings()
+        let oldFrame = panel.frame
+        if !hasPosition || !NSScreen.screens.contains(where: { $0.visibleFrame.contains(oldFrame) }) {
+            let pointer = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+            if let frame = screen?.visibleFrame {
+                panel.setFrameOrigin(NSPoint(x: frame.maxX - oldFrame.width - 22,
+                                             y: frame.maxY - oldFrame.height - 22))
+                hasPosition = true
+            }
+        }
+        panel.orderFrontRegardless()
+        toggleItem.title = "Hide Overlay"
+    }
+
+    private func hideOverlay() {
+        panel.orderOut(nil)
+        session.suspendCapture()
+        toggleItem.title = "Show Overlay"
+    }
+
+    @objc private func choosePloverLog() {
+        let picker = NSOpenPanel()
+        picker.title = "Choose Plover Stroke Log"
+        picker.message = "Select the stroke log file configured in Plover’s Logging settings."
+        picker.directoryURL = session.logURL.deletingLastPathComponent()
+        picker.allowsMultipleSelection = false
+        if picker.runModal() == .OK, let url = picker.url {
+            session.logOverride = url
+            session.source = .plover
+        }
+    }
+
+    @objc private func toggleOverlay() {
+        if panel.isVisible {
+            hideOverlay()
+        } else {
+            showOverlay()
+        }
+    }
+}

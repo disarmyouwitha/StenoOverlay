@@ -1,0 +1,14 @@
+PracticeWords.json
+
+Ranked word list adapted from david47k/top-english-wordlists.
+https://github.com/david47k/top-english-wordlists
+Source data: Google Books Ngrams, English, version 20120701, 1950–2012.
+Original compilation licensed under Creative Commons Attribution 3.0 Unported.
+https://creativecommons.org/licenses/by/3.0/
+Changes: kept first 1,000 unique alphabetic prompts, omitting one-letter entries
+other than a and i, and used the first 3,500 eligible words to generate rhyme groups.
+
+Rhyme groups derived from the Carnegie Mellon Pronouncing Dictionary.
+https://github.com/cmusphinx/cmudict
+Copyright (C) 1993–2015 Carnegie Mellon University.
+See CMUdict-LICENSE.txt for the full notice and terms.

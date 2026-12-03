@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Steno Overlay for YouTube",
+  "version": "1.0.0",
+  "description": "Practice QWERTY steno chords or write with Plover while watching YouTube.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["steno.js", "styles.js", "overlay.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
