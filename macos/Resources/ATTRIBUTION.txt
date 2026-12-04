@@ -19,3 +19,6 @@ https://github.com/aerickt/plover-lapwing-aio/tree/4ac5d53cf039a2b1f4c484456663c
 Copyright (c) 2024 Aerick. See Lapwing-LICENSE.txt for the MIT license.
 Each hint was verified with Plover's Lapwing system. For words without a direct
 translation, the list uses verified suffix or fingerspelling sequences.
+
+OneStrokeDrill.tsv contains user-supplied outlines. Plain word cues use the
+Lapwing AIO base dictionary from the same revision above.

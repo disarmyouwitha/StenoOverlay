@@ -78,11 +78,7 @@ enum PracticeDrill: String, CaseIterable, Identifiable {
             return ["AO", "EU", "AE", "AOE", "AOEU", "SA", "OE", "AF", "TO", "RET"]
                 .map { DrillPrompt($0) }
         case .oneStroke:
-            return [
-                DrillPrompt("SAT", cue: "sat"), DrillPrompt("PAT", cue: "pat"),
-                DrillPrompt("TAP", cue: "tap"), DrillPrompt("RAT", cue: "rat"),
-                DrillPrompt("KAT", cue: "cat"), DrillPrompt("KOP", cue: "cop")
-            ]
+            return Array(Self.oneStrokePool.shuffled().prefix(30))
         case .commonWords:
             let pool = Array(words.ranked.prefix(wordLimit))
             let review = Array(progress.trouble.map(\.word).filter { pool.contains($0) }.prefix(roundSize / 3))
@@ -96,6 +92,17 @@ enum PracticeDrill: String, CaseIterable, Identifiable {
             return progress.trouble.prefix(roundSize).map { DrillPrompt(word: $0.word) }.shuffled()
         }
     }
+
+    private static let oneStrokePool: [DrillPrompt] = {
+        guard let url = Bundle.main.url(forResource: "OneStrokeDrill", withExtension: "tsv"),
+              let data = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return data.split(whereSeparator: \.isNewline).compactMap { row in
+            let fields = row.split(separator: "\t", maxSplits: 1)
+            guard let outline = fields.first else { return nil }
+            let cue = fields.dropFirst().first.map(String.init)
+            return DrillPrompt(String(outline), cue: cue)
+        }
+    }()
 
     private static func randomKeys(from bank: [String], count: Int) -> [String] {
         var result: [String] = []
