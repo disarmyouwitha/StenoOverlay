@@ -11,7 +11,7 @@ Open `build/Steno Overlay.app` on macOS 14 or later. The floating panel opens at
 - In **Drill**, stroke `R-R` to restart, `#-T` for the previous drill, or `S-S` for the next drill. The picker wraps at either end. Shortcuts work with a raw stroke feed or literal outlines and do not count as attempts.
 - Open **Steno → Practice Progress…** in the Mac menu bar to see first-try accuracy, strong words, and words that need review in a separate window. The app saves first tries, misses, and response times locally.
 - **Text** accepts translations from Plover or your writer’s onboard dictionary. Click the text area and write.
-- Drag the title to move the panel and either bottom corner to resize it. The **Opacity** slider fades the panel and controls while keeping green lettering fully visible.
+- Drag the dotted grip in the top row to move the panel, or either bottom corner to resize it. The **Opacity** slider fades the panel and controls while keeping green lettering fully visible.
 - The panel floats above Safari in a regular window and is configured to follow fullscreen Spaces. Use Safari’s playback controls normally and click the panel to resume writing. The panel only receives keystrokes while it has focus.
 
 **Auto** can read several direct HID inputs alongside Plover’s log. Plover itself has one configured machine at a time in its standard setup.

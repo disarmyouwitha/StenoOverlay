@@ -390,25 +390,7 @@ struct PracticeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header.opacity(opacity)
-            if session.mode == .drill {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        modePicker.opacity(opacity)
-                        Spacer(minLength: 2)
-                        drillControls.opacity(opacity)
-                    }
-                    VStack(alignment: .leading, spacing: 7) {
-                        modePicker.opacity(opacity)
-                        HStack {
-                            Spacer(minLength: 0)
-                            drillControls.opacity(opacity)
-                        }
-                    }
-                }
-            } else {
-                modePicker.opacity(opacity)
-            }
+            toolbar.opacity(opacity)
             modeContent
             controlStrip.opacity(opacity)
         }
@@ -448,10 +430,11 @@ struct PracticeView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .controlSize(.small)
         .fixedSize()
     }
 
-    private var drillControls: some View {
+    private func drillControls(compact: Bool) -> some View {
         HStack(spacing: 5) {
             Picker("Drill", selection: $session.drill) {
                 ForEach(PracticeDrill.allCases) { drill in
@@ -459,26 +442,45 @@ struct PracticeView: View {
                 }
             }
             .labelsHidden()
+            .frame(width: compact ? 90 : nil)
             .help("Previous drill (#-T) · Next drill (S-S)")
-            Button("Restart") {
+            Button {
                 session.restart()
+            } label: {
+                if compact {
+                    Image(systemName: "arrow.counterclockwise")
+                } else {
+                    Text("Restart")
+                }
             }
             .help("Restart drill (R-R)")
+            .accessibilityLabel("Restart drill")
         }
         .controlSize(.small)
         .fixedSize()
     }
 
-    private var header: some View {
-        HStack {
-            Text("Steno Overlay").font(.headline)
-            Spacer()
-        }
-        .overlay { DragRegion() }
-        .overlay(alignment: .trailing) {
-            Button(action: hide) {
-                Image(systemName: "minus").frame(width: 23, height: 18)
+    private var toolbar: some View {
+        HStack(spacing: 6) {
+            modePicker
+            Image(systemName: "circle.grid.2x2.fill")
+                .font(.system(size: 7))
+                .foregroundStyle(.tertiary)
+                .frame(minWidth: 20, maxWidth: .infinity, minHeight: 22)
+                .overlay { DragRegion() }
+                .help("Drag to move overlay")
+                .accessibilityHidden(true)
+            if session.mode == .drill {
+                ViewThatFits(in: .horizontal) {
+                    drillControls(compact: false)
+                    drillControls(compact: true)
+                }
+                .layoutPriority(1)
             }
+            Button(action: hide) {
+                Image(systemName: "minus").frame(width: 15, height: 13)
+            }
+            .controlSize(.small)
             .help("Hide overlay")
             .accessibilityLabel("Hide overlay")
         }
