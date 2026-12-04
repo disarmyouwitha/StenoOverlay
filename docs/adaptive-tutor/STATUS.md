@@ -21,3 +21,9 @@ Phase 2 underway on `codex/adaptive-tutor-phase-02` from published Phase 1 commi
 Phase 2 completed. The macOS app rebuilds the learner on launch and advances it after durable submissions. The core tracks separate evidence for recognition, recall, motor execution, automaticity and delayed recall. It ranks repeated raw-stroke key omissions and keeps device/context breakdowns. Ten SwiftPM tests passed and the universal macOS build passed strict signature verification.
 
 Runtime hardware validation remains pending. Current diagnostics suggest probes from recent omissions. More nuanced sequence alignment, curriculum graphs and richer diagnosis will come in later phases. Next is Phase 3 on `codex/adaptive-tutor-phase-03` to select and present the next exercise.
+
+Phase 3 underway on `codex/adaptive-tutor-phase-03` from published Phase 2 commit `7032995`. The scheduler prioritizes diagnostic probes and due reviews while rotating among new and familiar exercises.
+
+Phase 3 implementation includes continuous Adaptive Practice, bundled key/chord and one-stroke vocabulary exercises, spaced review reconstructed from events, weighted seeded selection, prompt reasons, and hysteretic difficulty. Four scheduler tests cover targeted selection, deterministic recovery and variety, review intervals, and advancement. The next checkpoint is Phase 4 with explicit pause, skip and hint controls, an expanded Practice Progress dashboard, and an automated native-runtime exercise.
+
+Phase 3 completed. All 14 SwiftPM tests passed and the final universal bundle passed strict signature verification. The app opens in Adaptive Practice when there is no unfinished session. The original drill picker and writer integrations remain available. Manual validation is still pending. A dedicated contrast curriculum and generalization probes beyond the initial key isolation and chord pool remain future work.

@@ -66,6 +66,7 @@ public struct LearnerParameters: Codable, Equatable, Sendable {
 
 public struct SkillObservation: Equatable, Sendable {
     public let eventID: UUID
+    public let opportunity: Int
     public let sessionID: UUID
     public let date: Date
     public let correct: Bool
@@ -262,7 +263,7 @@ public struct LearnerModel: Equatable, Sendable {
             if correct { firstTrySuccesses += 1 }
         }
         let elapsed = input.timing == .completedStroke || input.timing == .submissionOnly ? event.elapsed : nil
-        let observation = SkillObservation(eventID: event.id, sessionID: event.sessionID, date: event.date,
+        let observation = SkillObservation(eventID: event.id, opportunity: firstAttempts, sessionID: event.sessionID, date: event.date,
                                            correct: correct, assistance: assistance, elapsed: elapsed)
         let precise = target.mode == .exactOutline || target.mode == .preferredOutline
         let rawMotorTask = precise && input.exposesRawStroke && event.outline != nil && target.outlines.first != nil
@@ -312,7 +313,7 @@ public struct LearnerModel: Equatable, Sendable {
         }
         if (recalls || rawMotorTask && target.text == nil), let elapsed = observation.elapsed, elapsed >= 0 {
             let limit = recalls ? parameters.comfortableRecallSeconds : parameters.comfortableMotorSeconds
-            let timed = SkillObservation(eventID: observation.eventID, sessionID: observation.sessionID, date: observation.date,
+            let timed = SkillObservation(eventID: observation.eventID, opportunity: observation.opportunity, sessionID: observation.sessionID, date: observation.date,
                                          correct: observation.correct && elapsed <= limit, assistance: observation.assistance,
                                          elapsed: elapsed)
             history.dimensions[.automaticity, default: SkillEstimate()].add(timed, window: window)

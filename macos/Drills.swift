@@ -5,6 +5,7 @@ struct DrillPrompt: Codable, Equatable {
     let outline: String
     let word: String?
     let hint: String?
+    var recommendation: AdaptiveRecommendation? = nil
 
     init(_ outline: String, cue: String? = nil) {
         self.outline = outline
@@ -20,7 +21,16 @@ struct DrillPrompt: Codable, Equatable {
         hint = Self.lapwingOutlines[word]
     }
 
-    private static let lapwingOutlines: [String: String] = {
+    init(recommendation: AdaptiveRecommendation) {
+        let exercise = recommendation.exercise
+        cue = exercise.cue
+        outline = exercise.target.outlines.first?.notation ?? exercise.target.text ?? ""
+        word = exercise.target.text
+        hint = recommendation.showInitialHint ? exercise.target.outlines.first?.notation : nil
+        self.recommendation = recommendation
+    }
+
+    static let lapwingOutlines: [String: String] = {
         guard let url = Bundle.main.url(forResource: "LapwingOutlines", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let outlines = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
@@ -43,6 +53,7 @@ struct PracticeWords: Decodable {
 }
 
 enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
+    case adaptive = "Adaptive Practice"
     case bothHands = "Both hands"
     case fingers = "Finger drills"
     case vowels = "Vowel chords"
@@ -55,6 +66,7 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
 
     var evidenceID: String {
         switch self {
+        case .adaptive: return "adaptive"
         case .bothHands: return "manual.keys"
         case .fingers: return "manual.fingers"
         case .vowels: return "manual.vowels"
@@ -78,6 +90,8 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
     func prompts(wordLimit: Int = 300, roundSize: Int = 20, progress: PracticeProgress = .init(),
                  words: PracticeWords = .bundled) -> [DrillPrompt] {
         switch self {
+        case .adaptive:
+            return []
         case .bothHands:
             let left = ["S", "T", "K", "P", "W", "H", "R", "A", "O"]
             let right = ["E", "U", "-F", "-R", "-P", "-B", "-L", "-G", "-T", "-S", "-D", "-Z"]
@@ -143,7 +157,8 @@ struct DrillRun: Codable {
     }
 
     var id = UUID()
-    let prompts: [DrillPrompt]
+    private(set) var prompts: [DrillPrompt]
+    var adaptiveState: AdaptiveState? = nil
     private(set) var completed = 0
     private(set) var attempts = 0
     private(set) var firstTry = 0
@@ -158,7 +173,15 @@ struct DrillRun: Codable {
         self.prompts = prompts
     }
 
-    var current: DrillPrompt? { prompts.indices.contains(completed) ? prompts[completed] : nil }
+    var current: DrillPrompt? {
+        if adaptiveState != nil { return prompts.first }
+        return prompts.indices.contains(completed) ? prompts[completed] : nil
+    }
+
+    mutating func replaceAdaptivePrompt(_ prompt: DrillPrompt?, state: AdaptiveState) {
+        adaptiveState = state
+        prompts = prompt.map { [$0] } ?? []
+    }
 
     mutating func submit(_ answer: String, correct: Bool) -> Attempt? {
         guard let current else { return nil }
