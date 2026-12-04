@@ -12,7 +12,7 @@ staged_app="$staging/Steno Overlay.app"
 mkdir -p "$staged_app/Contents/MacOS"
 
 for arch in arm64 x86_64; do
-    xcrun swiftc -swift-version 5 -O -target "$arch-apple-macosx14.0" \
+    xcrun swiftc -swift-version 5 -O -module-cache-path "$build_dir/.module-cache" -I "$source_dir/../Sources/CSQLite" -target "$arch-apple-macosx14.0" \
         "$source_dir"/../Sources/StenoCore/*.swift "$source_dir"/*.swift \
         -o "$staging/StenoOverlay-$arch"
 done

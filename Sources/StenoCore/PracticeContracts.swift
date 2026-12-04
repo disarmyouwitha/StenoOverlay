@@ -76,9 +76,11 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public let exerciseID: String
     public var exerciseVersion = 1
     public var promptID: String? = nil
+    public var cue: String? = nil
     public var target: PracticeTarget? = nil
     public var skillIDs: [String] = []
     public var outline: Outline? = nil
+    public var submittedNotation: String? = nil
     public var text: String? = nil
     public var attemptNumber: Int? = nil
     public var correct: Bool? = nil

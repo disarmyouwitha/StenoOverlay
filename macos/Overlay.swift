@@ -23,15 +23,20 @@ enum StrokeSource: String, CaseIterable {
 final class PracticeSession: ObservableObject {
     @Published var mode = PracticeMode.keys {
         didSet {
+            guard mode != oldValue else { return }
+            if oldValue == .drill { pauseDrillTiming() }
             resetChord()
             resumeDrillTiming()
         }
     }
     @Published var source = StrokeSource(rawValue: UserDefaults.standard.string(forKey: "strokeInputSource") ?? "") ?? .automatic {
         didSet {
+            guard source != oldValue else { return }
+            pauseDrillTiming()
             UserDefaults.standard.set(source.rawValue, forKey: "strokeInputSource")
             receivedTypedOutline = false
             resetChord()
+            resumeDrillTiming()
         }
     }
     @Published var logOverride = UserDefaults.standard.url(forKey: "ploverStrokeLog") {
@@ -43,9 +48,9 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var writerStatus = WriterHIDFeed.Status()
     private lazy var writerFeed: WriterHIDFeed = {
         let feed = WriterHIDFeed()
-        feed.onStroke = { [weak self] stroke in
+        feed.onStroke = { [weak self] stroke, origin, device in
             guard let self, self.capturing, self.mode != .text else { return }
-            self.accept(stroke)
+            self.accept(stroke, origin: origin, device: device)
         }
         feed.onStatus = { [weak self] status in
             if self?.writerStatus != status { self?.writerStatus = status }
@@ -54,7 +59,7 @@ final class PracticeSession: ObservableObject {
     }()
     @Published var drill = PracticeDrill.bothHands {
         didSet {
-            restart()
+            if drill != oldValue { restart(ending: oldValue) }
         }
     }
     @Published var wordLimit = UserDefaults.standard.object(forKey: "drillWordLimit") as? Int ?? 300 {
@@ -71,6 +76,30 @@ final class PracticeSession: ObservableObject {
     }
     @Published private(set) var progress = PracticeProgress.load()
     @Published private(set) var run = DrillRun(.bothHands)
+    @Published private(set) var historyError: String?
+    private var history: EventStore?
+    private var hasStartedRun = false
+    private var timingActive = false
+    private var recovering = false
+    private var clock = PracticeClock()
+    private var pendingWrites: [(events: [PracticeEvent], checkpoint: Data?)] = []
+
+    init() {
+        do {
+            let store = try EventStore.openPracticeHistory()
+            history = store
+            if let data = try store.checkpoint(student: EventStore.localStudent) {
+                let saved = try JSONDecoder().decode(PracticeCheckpoint.self, from: data)
+                drill = saved.drill
+                run = saved.run
+                mode = .drill
+                hasStartedRun = true
+                recovering = true
+            }
+        } catch {
+            historyError = "Practice history: " + error.localizedDescription
+        }
+    }
     @Published private(set) var roundVersion = 0
     @Published var text = ""
     @Published var capturing = false
@@ -173,21 +202,44 @@ final class PracticeSession: ObservableObject {
         }
     }
 
-    func restart() {
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    func restart() { restart(ending: drill) }
+
+    private func restart(ending previousDrill: PracticeDrill) {
+        if hasStartedRun {
+            let events = [evidence(.sessionCompleted, exercise: previousDrill)]
+            hasStartedRun = false
+            persist(events)
+        }
         run = DrillRun(prompts: drill.prompts(wordLimit: wordLimit, roundSize: roundSize, progress: progress))
         roundVersion += 1
+        timingActive = false
         resetChord()
+        resumeDrillTiming()
     }
 
-    func accept(_ stroke: StenoStroke) {
-        if handleDrillShortcut(stroke.outline) || usesTypedWords { return }
+    func accept(_ stroke: StenoStroke, origin: InputOrigin, device: String? = nil) {
+        if handleDrillShortcut(stroke.outline) { return }
+        let keys = stroke.keys.compactMap(StenoPhysicalKey.init(rawValue:))
+        let outline = Outline(strokes: [Stroke(keys: keys)])
+        let quality: TimingQuality = origin == .keyboardChord || origin == .ploverHID ? .completedStroke : .unavailable
+        let input = InputProvenance(origin: origin, timing: quality, deviceProfile: device)
+        if usesTypedWords {
+            if capturing, timingActive, run.current != nil {
+                persist([strokeEvidence(stroke.outline, outline: outline, input: input)])
+            }
+            return
+        }
         recent.insert(stroke, at: 0)
         if recent.count > 8 { recent.removeLast() }
-        if mode == .drill { submitPracticeAnswer(stroke.outline) }
+        if mode == .drill {
+            submitPracticeAnswer(stroke.outline, outline: outline, input: input)
+        }
     }
 
     private func handleDrillShortcut(_ outline: String) -> Bool {
-        guard mode == .drill, let shortcut = DrillShortcut(rawValue: outline) else { return false }
+        guard capturing, mode == .drill, let shortcut = DrillShortcut(rawValue: outline) else { return false }
         switch shortcut {
         case .restart: restart()
         case .previous: drill = drill.adjacent(by: -1)
@@ -197,27 +249,129 @@ final class PracticeSession: ObservableObject {
     }
 
     func resumeDrillTiming() {
-        if mode == .drill { run.resumeTiming() }
+        guard capturing, mode == .drill, run.current != nil, !timingActive else { return }
+        timingActive = true
+        if hasStartedRun {
+            clock.resume(at: uptime, recovering: recovering)
+            recovering = false
+            persist([evidence(.sessionResumed, prompt: run.current)])
+        } else {
+            hasStartedRun = true
+            clock.present(at: uptime, active: true)
+            persist([evidence(.sessionStarted)] + presentationEvents())
+        }
     }
 
-    @discardableResult func submitPracticeAnswer(_ answer: String) -> Bool {
-        guard mode == .drill, let attempt = run.submit(answer) else { return false }
-        if let word = attempt.prompt.word {
-            progress.record(word: word, correct: attempt.correct, onFirstTry: attempt.firstTry, elapsed: attempt.elapsed)
+    func pauseDrillTiming() {
+        guard timingActive else { return }
+        timingActive = false
+        clock.pause()
+        if hasStartedRun {
+            persist([evidence(.sessionPaused, prompt: run.current)])
         }
-        if attempt.correct && run.current == nil {
+    }
+
+    private func presentationEvents() -> [PracticeEvent] {
+        guard let prompt = run.current else { return [] }
+        let presented = evidence(.promptPresented, prompt: prompt)
+        if prompt.hint != nil { return [presented, evidence(.hintRevealed, prompt: prompt)] }
+        return [presented]
+    }
+
+    private func evidence(_ kind: PracticeEventKind, prompt: DrillPrompt? = nil, index: Int? = nil,
+                          exercise: PracticeDrill? = nil) -> PracticeEvent {
+        var event = PracticeEvent(studentID: EventStore.localStudent, sessionID: run.id, kind: kind,
+                                  exerciseID: (exercise ?? drill).evidenceID)
+        event.theory = ploverSettings.system
+        if let prompt {
+            event.promptID = String(index ?? run.completed)
+            event.cue = prompt.cue
+            event.target = prompt.evidenceTarget(translated: drill.usesTranslatedInput)
+            event.skillIDs = prompt.evidenceSkills
+            event.assistance = prompt.hint == nil ? Assistance.none : .full
+        }
+        return event
+    }
+
+    private func strokeEvidence(_ answer: String, outline: Outline?, input: InputProvenance) -> PracticeEvent {
+        var stroke = evidence(.strokeReceived, prompt: run.current)
+        stroke.submittedNotation = answer
+        stroke.outline = outline
+        stroke.input = input
+        return stroke
+    }
+
+    private func persist(_ events: [PracticeEvent]) {
+        do {
+            let checkpoint = hasStartedRun ? try JSONEncoder().encode(PracticeCheckpoint(drill: drill, run: run)) : nil
+            pendingWrites.append((events, checkpoint))
+            if history == nil { history = try EventStore.openPracticeHistory() }
+            guard let history else { return }
+            while let write = pendingWrites.first {
+                try history.append(write.events, checkpoint: write.checkpoint)
+                pendingWrites.removeFirst()
+            }
+            historyError = nil
+        } catch {
+            historyError = "Practice history: " + error.localizedDescription
+        }
+    }
+
+    @discardableResult private func submitPracticeAnswer(
+        _ answer: String, outline: Outline? = nil, input: InputProvenance, submittedText: String? = nil
+    ) -> Bool {
+        guard capturing, mode == .drill, timingActive, let prompt = run.current else { return false }
+        let target = prompt.evidenceTarget(translated: usesTypedWords)
+        let correct = target.mode == .exactOutline && target.outlines.isEmpty
+            ? answer == prompt.outline : target.accepts(outline: outline, text: usesTypedWords ? answer : nil)
+        let elapsed = input.timing == .unavailable ? nil : clock.elapsed(at: uptime)
+        var events: [PracticeEvent] = []
+        if outline != nil { events.append(strokeEvidence(answer, outline: outline, input: input)) }
+        var submitted = evidence(.answerSubmitted, prompt: prompt)
+        var provenance = input
+        if elapsed == nil && provenance.timing != .unavailable {
+            provenance = InputProvenance(origin: input.origin, timing: .interrupted, deviceProfile: input.deviceProfile)
+        }
+        guard let attempt = run.submit(answer, correct: correct) else { return false }
+        submitted.attemptNumber = attempt.number
+        submitted.correct = correct
+        submitted.elapsed = elapsed
+        submitted.input = provenance
+        submitted.outline = outline
+        submitted.submittedNotation = outline == nil ? nil : answer
+        submitted.text = submittedText
+        if provenance.timing == .completedStroke, attempt.firstTry { submitted.firstStroke = elapsed }
+        events.append(submitted)
+
+        if attempt.correct {
+            events.append(evidence(.promptCompleted, prompt: prompt, index: run.completed - 1))
+            if run.current != nil {
+                clock.present(at: uptime, active: true)
+                events += presentationEvents()
+            } else {
+                hasStartedRun = false
+                timingActive = false
+                events.append(evidence(.sessionCompleted))
+            }
+        }
+        persist(events)
+        if let word = attempt.prompt.word {
+            progress.record(word: word, correct: correct, onFirstTry: attempt.firstTry, elapsed: elapsed)
+        }
+        if correct && run.current == nil {
             progress.finish(PracticeRound(date: Date(), template: drill.rawValue, completed: run.completed,
                                           firstTry: run.firstTry, attempts: run.attempts))
         }
         if attempt.prompt.word != nil || run.current == nil { progress.save() }
-        return attempt.correct
+        return correct
     }
 
     @discardableResult func submitTypedInput(_ text: String) -> Bool {
-        guard usesTypedWords, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
+        guard usesTypedWords, capturing, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
         if handleDrillShortcut(token.uppercased()) { return true }
         let answer = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
-        return !answer.isEmpty && submitPracticeAnswer(answer)
+        return !answer.isEmpty && submitPracticeAnswer(answer, input: .init(origin: .translatedText, timing: .submissionOnly),
+                                                       submittedText: text)
     }
 
     private func handleTypedOutlineEvent(_ event: NSEvent) -> Bool {
@@ -266,7 +420,7 @@ final class PracticeSession: ObservableObject {
 
     private func acceptTypedOutline(_ stroke: StenoStroke) {
         receivedTypedOutline = true
-        accept(stroke)
+        accept(stroke, origin: .typedOutline)
     }
 
     private func finishTypedOutline() {
@@ -287,8 +441,7 @@ final class PracticeSession: ObservableObject {
     }
 
     func suspendCapture() {
-        if recorder.isComplete { finishChord() }
-        finishTypedOutline()
+        pauseDrillTiming()
         capturing = false
         resetChord()
         stopWriters()
@@ -296,7 +449,7 @@ final class PracticeSession: ObservableObject {
 
     private func finishChord() {
         if let stroke = recorder.finish() {
-            accept(stroke)
+            accept(stroke, origin: .keyboardChord, device: "Mac keyboard")
             chordKeys.removeAll()
         }
     }
@@ -538,7 +691,7 @@ struct PracticeView: View {
         while !Task.isCancelled {
             for stroke in log.readNewStrokes() {
                 receivedPloverStroke = true
-                session.accept(stroke)
+                session.accept(stroke, origin: .ploverLog)
             }
             try? await Task.sleep(for: .milliseconds(60))
         }
@@ -648,6 +801,9 @@ struct PracticeView: View {
     private var drillView: some View {
         VStack(alignment: .leading, spacing: 7) {
             drillSettings.opacity(opacity)
+            if let error = session.historyError {
+                Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
+            }
             VStack(spacing: 4) {
                 if let prompt = session.run.current {
                     Text(prompt.cue)

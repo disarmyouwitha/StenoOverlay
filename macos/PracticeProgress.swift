@@ -17,12 +17,14 @@ struct WordRecord: Codable {
 
     var priority: Double { recentDifficulty + min(usualSeconds / 15, 1) }
 
-    mutating func record(correct: Bool, onFirstTry: Bool, elapsed: Double) {
+    mutating func record(correct: Bool, onFirstTry: Bool, elapsed: Double?) {
         if correct {
             completed += 1
             if onFirstTry { firstTry += 1 }
-            let measured = min(max(elapsed, 0), 30)
-            usualSeconds = completed == 1 ? measured : 0.75 * usualSeconds + 0.25 * measured
+            if let elapsed {
+                let measured = min(max(elapsed, 0), 30)
+                usualSeconds = usualSeconds == 0 ? measured : 0.75 * usualSeconds + 0.25 * measured
+            }
             recentDifficulty *= onFirstTry ? 0.68 : 0.88
         } else {
             misses += 1
@@ -42,7 +44,7 @@ struct PracticeRound: Codable {
 }
 
 struct PracticeProgress: Codable {
-    private static let storageKey = "practiceProgress.v1"
+    static let storageKey = "practiceProgress.v1"
     private(set) var words: [String: WordRecord] = [:]
     private(set) var rounds: [PracticeRound] = []
 
@@ -60,7 +62,7 @@ struct PracticeProgress: Codable {
 
     var practicedCount: Int { words.count }
 
-    mutating func record(word: String, correct: Bool, onFirstTry: Bool, elapsed: Double) {
+    mutating func record(word: String, correct: Bool, onFirstTry: Bool, elapsed: Double?) {
         words[word, default: WordRecord()].record(correct: correct, onFirstTry: onFirstTry, elapsed: elapsed)
     }
 

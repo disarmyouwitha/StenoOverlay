@@ -62,7 +62,7 @@ final class WriterHIDFeed {
         }
     }
 
-    var onStroke: ((StenoStroke) -> Void)?
+    var onStroke: ((StenoStroke, InputOrigin, String?) -> Void)?
     var onStatus: ((Status) -> Void)?
     private var manager: IOHIDManager?
     private var options: Options?
@@ -146,8 +146,9 @@ final class WriterHIDFeed {
 
     private func receive(_ device: IOHIDDevice, reportID: UInt32, bytes: [UInt8]) {
         guard let writer = writers[ObjectIdentifier(device)] else { return }
+        let profile = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String
         if writer.hid != nil {
-            if let stroke = writer.hid?.receive(reportID: reportID, bytes: bytes) { onStroke?(stroke) }
+            if let stroke = writer.hid?.receive(reportID: reportID, bytes: bytes) { onStroke?(stroke, .ploverHID, profile) }
             return
         }
         guard reportID == 0 else { return }
@@ -160,7 +161,7 @@ final class WriterHIDFeed {
                 writer.subscription = .unavailable
                 publishStatus()
             case .stroke(let stroke):
-                if writer.subscription == .active { onStroke?(stroke) }
+                if writer.subscription == .active { onStroke?(stroke, .javelinTape, profile) }
             }
         }
     }

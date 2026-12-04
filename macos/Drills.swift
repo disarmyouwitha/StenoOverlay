@@ -1,6 +1,6 @@
 import Foundation
 
-struct DrillPrompt: Equatable {
+struct DrillPrompt: Codable, Equatable {
     let cue: String
     let outline: String
     let word: String?
@@ -42,7 +42,7 @@ struct PracticeWords: Decodable {
     }()
 }
 
-enum PracticeDrill: String, CaseIterable, Identifiable {
+enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
     case bothHands = "Both hands"
     case fingers = "Finger drills"
     case vowels = "Vowel chords"
@@ -52,6 +52,18 @@ enum PracticeDrill: String, CaseIterable, Identifiable {
     case trouble = "Trouble words"
 
     var id: Self { self }
+
+    var evidenceID: String {
+        switch self {
+        case .bothHands: return "manual.keys"
+        case .fingers: return "manual.fingers"
+        case .vowels: return "manual.vowels"
+        case .oneStroke: return "manual.one-stroke"
+        case .commonWords: return "manual.common-words"
+        case .rhyme: return "manual.rhyme"
+        case .trouble: return "manual.trouble"
+        }
+    }
 
     func adjacent(by offset: Int) -> Self {
         let drills = Self.allCases
@@ -121,21 +133,22 @@ enum DrillShortcut: String {
     case next = "S-S"
 }
 
-struct DrillRun {
+struct DrillRun: Codable {
     struct Attempt {
         let prompt: DrillPrompt
         let correct: Bool
-        let firstTry: Bool
-        let elapsed: Double
+        let number: Int
+
+        var firstTry: Bool { number == 1 }
     }
 
+    var id = UUID()
     let prompts: [DrillPrompt]
     private(set) var completed = 0
     private(set) var attempts = 0
     private(set) var firstTry = 0
     private(set) var missedStroke: String?
     private var attemptsOnPrompt = 0
-    private var began = ProcessInfo.processInfo.systemUptime
 
     init(_ drill: PracticeDrill) {
         self.init(prompts: drill.prompts())
@@ -147,26 +160,19 @@ struct DrillRun {
 
     var current: DrillPrompt? { prompts.indices.contains(completed) ? prompts[completed] : nil }
 
-    mutating func resumeTiming() {
-        began = ProcessInfo.processInfo.systemUptime
-    }
-
-    @discardableResult mutating func submit(_ answer: String) -> Attempt? {
+    mutating func submit(_ answer: String, correct: Bool) -> Attempt? {
         guard let current else { return nil }
         attempts += 1
-        let correct = answer == current.outline
-        let first = attemptsOnPrompt == 0
-        let elapsed = max(0, ProcessInfo.processInfo.systemUptime - began)
         attemptsOnPrompt += 1
+        let attempt = Attempt(prompt: current, correct: correct, number: attemptsOnPrompt)
         if correct {
             completed += 1
-            if first { firstTry += 1 }
+            if attempt.firstTry { firstTry += 1 }
             missedStroke = nil
             attemptsOnPrompt = 0
-            resumeTiming()
         } else {
             missedStroke = answer
         }
-        return Attempt(prompt: current, correct: correct, firstTry: first, elapsed: elapsed)
+        return attempt
     }
 }

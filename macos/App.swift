@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        session.stopWriters()
+        session.suspendCapture()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

@@ -5,3 +5,7 @@
 The core represents standard steno as ordered physical key bits. Left and right key identities are distinct. An outline is a nonempty stroke sequence. Text spelling can preserve writer conventions at the adapter while canonical comparison uses key masks. Validation, result, assistance and timing quality are independent of each other.
 
 At baseline the overlay owns `DrillRun`, accepts one answer at a time, resets uptime on focus and stores word aggregates in UserDefaults. Both-hands, finger and vowel drills do not update those aggregates. The event contract provides a route for all drills to emit original evidence.
+
+SQLite stores immutable JSON event envelopes under increasing replay sequence numbers. Each attempt and its resulting checkpoint commit together. Event UUIDs prevent duplicate inserts, with secondary indexes for student/date, session and skill. The application uses a single local student and one active checkpoint. Older UserDefaults bytes are snapshotted to a separate legacy table. The current manual progress view still consumes its own aggregate projection from UserDefaults.
+
+The native adapter supplies the actual input origin and a coarse device model where available. Keyboard and direct HID arrivals can carry completed-stroke latency. Plover log and tape polling do not establish that latency. Focus loss invalidates the entire open prompt's latency, including after the prompt is recovered.
