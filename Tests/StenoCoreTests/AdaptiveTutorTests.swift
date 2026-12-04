@@ -100,6 +100,23 @@ final class AdaptiveTutorTests: XCTestCase {
         XCTAssertEqual(try current(learner), try current(rebuilt))
     }
 
+    func testDifficultPreviouslyPracticedMaterialRemainsEligibleForReview() throws {
+        let basics = [StenoPhysicalKey.leftS, .leftT, .leftK, .leftP, .rightT].map(candidate)
+        let advanced = ExerciseDefinition(id: "cat", cue: "cat", target: PracticeTarget(mode: .exactOutline,
+            text: "cat", outlines: [Outline("KAT")!]), skills: [SkillDefinition(id: "word:cat", label: "cat", domain: .word)],
+            source: "test", difficulty: 5, utility: 0.85)
+        var learner = LearnerModel()
+        learner.observe(cat(correct: true))
+        var state = AdaptiveState(seed: 7)
+        let trainer = AdaptiveTrainer()
+        let tomorrow = now.addingTimeInterval(86_400)
+        let chosen = (0..<6).compactMap { _ in
+            trainer.recommend(from: basics + [advanced], learner: learner, at: tomorrow, state: &state)
+        }
+        XCTAssertEqual(state.difficulty, 1)
+        XCTAssertTrue(chosen.contains { $0.exercise.id == advanced.id && $0.reason == .dueReview })
+    }
+
     func testDifficultyNeedsTwoWindowsAndRejectsAssistedAdvancement() {
         var state = AdaptiveState(seed: 1)
         let parameters = AdaptiveParameters()

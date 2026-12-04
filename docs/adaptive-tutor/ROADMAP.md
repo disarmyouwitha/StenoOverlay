@@ -12,3 +12,11 @@
 | 7 | 07 | Synthetic learners, replay and storage hardening |
 
 Each branch starts from its predecessor. Run package tests and the native build before pushing each completed checkpoint.
+
+## Follow-up research
+
+- Validate writer behavior live with Plover logs, Plover HID, Javelin tape and typed outlines. Check focus handoff during a real game and confirm installed speech voices with the audio output device in use.
+- Evaluate scheduling, difficulty thresholds, generalization probes and review intervals with consenting learners. Synthetic traces test algorithm behavior.
+- Expand attributed theory packs, preferred brief practice, speed bursts, endurance work and high-speed dictation.
+- Study optional StenoSquid key-down and key-up telemetry, coordination and device-specific timing. Firmware and individual finger timing are outside this implementation.
+- Consider local, opt-in passive writing signals only after supervised evidence is validated. Inferred difficulties would need independent verification. Global background capture is outside this work.

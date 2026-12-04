@@ -73,6 +73,7 @@ public struct SkillObservation: Equatable, Sendable {
     public let eventID: UUID
     public let opportunity: Int
     public let sessionID: UUID
+    public let episodeID: UUID
     public let date: Date
     public let correct: Bool
     public let assistance: Assistance
@@ -298,7 +299,8 @@ public struct LearnerModel: Equatable, Sendable {
             if correct { firstTrySuccesses += 1 }
         }
         let elapsed = input.timing == .completedStroke || input.timing == .submissionOnly ? event.elapsed : nil
-        let observation = SkillObservation(eventID: event.id, opportunity: firstAttempts, sessionID: event.sessionID, date: event.date,
+        let observation = SkillObservation(eventID: event.id, opportunity: firstAttempts, sessionID: event.sessionID,
+                                           episodeID: event.practiceEpisodeID ?? event.sessionID, date: event.date,
                                            correct: correct, assistance: assistance, requiresRecall: target.requiresRecall,
                                            isConnectedText: target.isConnectedText, elapsed: elapsed)
         let precise = target.mode == .exactOutline || target.mode == .preferredOutline
@@ -341,7 +343,7 @@ public struct LearnerModel: Equatable, Sendable {
         let recalls = target.requiresRecall && observation.assistance == .none
         if recalls {
             history.dimensions[.recall, default: SkillEstimate()].add(observation, window: window)
-            if let previous = history.previousRecall, previous.sessionID != observation.sessionID,
+            if let previous = history.previousRecall, previous.episodeID != observation.episodeID,
                observation.date.timeIntervalSince(previous.date) >= parameters.delayedRecallSeconds {
                 history.dimensions[.retention, default: SkillEstimate()].add(observation, window: window)
             }
@@ -352,7 +354,8 @@ public struct LearnerModel: Equatable, Sendable {
         }
         if (recalls || rawMotorTask && !target.requiresRecall), let elapsed = observation.elapsed,
            elapsed >= 0, let limit = parameters.comfortableSeconds(for: target) {
-            let timed = SkillObservation(eventID: observation.eventID, opportunity: observation.opportunity, sessionID: observation.sessionID, date: observation.date,
+            let timed = SkillObservation(eventID: observation.eventID, opportunity: observation.opportunity, sessionID: observation.sessionID,
+                                         episodeID: observation.episodeID, date: observation.date,
                                          correct: observation.correct && elapsed <= limit, assistance: observation.assistance,
                                          requiresRecall: observation.requiresRecall, isConnectedText: observation.isConnectedText,
                                          elapsed: elapsed)

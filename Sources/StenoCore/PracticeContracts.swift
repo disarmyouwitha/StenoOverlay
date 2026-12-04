@@ -84,6 +84,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var date = Date()
     public let studentID: String
     public let sessionID: UUID
+    public var practiceEpisodeID: UUID? = nil
     public let kind: PracticeEventKind
     public let exerciseID: String
     public var exerciseVersion = 1
@@ -107,6 +108,9 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var theory: String? = nil
     public var inputSystem: String? = nil
     public var dictionaryRevision: String? = nil
+    public var recommendationReason: RecommendationReason? = nil
+    public var recommendationExplanation: String? = nil
+    public var adaptiveParametersVersion: Int? = nil
 
     public init(studentID: String, sessionID: UUID, kind: PracticeEventKind, exerciseID: String) {
         self.studentID = studentID

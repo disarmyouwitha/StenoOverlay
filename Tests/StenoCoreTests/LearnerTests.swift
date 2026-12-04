@@ -79,6 +79,24 @@ final class LearnerTests: XCTestCase {
         XCTAssertEqual(model.skills["word:cat"]?.retentionState, .struggling)
     }
 
+    func testDelayedRecallAcrossEpisodesInOneContinuousRound() {
+        var model = LearnerModel()
+        let episode = UUID()
+        let day = 86_400.0
+        var first = attempt(expected: nil, actual: nil, word: "cat", origin: .translatedText, correct: true)
+        first.practiceEpisodeID = episode
+        model.observe(first)
+        var repeated = attempt(expected: nil, actual: nil, word: "cat", origin: .translatedText, correct: true, offset: day)
+        repeated.practiceEpisodeID = episode
+        model.observe(repeated)
+        XCTAssertEqual(model.skills["word:cat"]?.estimate(.retention).count, 0)
+        var resumed = attempt(expected: nil, actual: nil, word: "cat", origin: .translatedText, correct: true, offset: 2 * day)
+        resumed.practiceEpisodeID = UUID()
+        model.observe(resumed)
+        XCTAssertEqual(first.sessionID, resumed.sessionID)
+        XCTAssertEqual(model.skills["word:cat"]?.retentionState, .delayedSuccess)
+    }
+
     func testSubstitutionAmbiguityAndReplay() throws {
         let store = try EventStore(path: ":memory:")
         let events = [

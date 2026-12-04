@@ -144,6 +144,8 @@ struct OverlayRuntimeTests {
         let dictationRound = adaptiveRestored.run.id
         try expect(!adaptiveRestored.submitTypedInput("Early answer."), "An answer before dictation delivery must be ignored")
         adaptiveRestored.playDictation()
+        try expect(adaptiveRestored.canEditText && !adaptiveRestored.canSubmitPrompt,
+                   "The learner must be able to write a draft during playback")
         uptime += 5
         speech.finish()
         uptime += 2
@@ -166,8 +168,55 @@ struct OverlayRuntimeTests {
         try adaptiveRestored.selectPracticeProfile(EventStore.localStudent)
         try expect(adaptiveRestored.learner == learnerBeforeReset && adaptiveRestored.run.id == roundBeforeReset,
                    "Switching back must restore previous learner evidence and checkpoint")
+        try testAdaptiveLoop(adaptiveRestored, history: history, folder: folder)
         try testInputAdapters()
         print("Overlay runtime passed: practice, recovery, inputs, imports, multistroke, simulated dictation, and local profiles.")
+    }
+
+    @MainActor
+    private static func testAdaptiveLoop(_ session: PracticeSession, history: EventStore, folder: URL) throws {
+        try session.createPracticeProfile()
+        let id = session.profiles.activeID
+        func practiceSet(_ count: Int, named name: String) throws {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "version": 1,
+                "exercises": Array(repeating: ["cue": "cat", "text": "cat", "outlines": ["KAT"],
+                                                "validation": "exactOutline"] as [String: Any], count: count)
+            ])
+            let url = folder.appendingPathComponent(name + ".json")
+            try data.write(to: url)
+            try session.importExercises(from: url)
+            session.startLibraryPractice(setID: session.library.imports.last?.id)
+        }
+        try practiceSet(8, named: "diagnostic-opportunities")
+        for _ in 0..<8 {
+            session.accept(StenoNotation.parse("KA")!, origin: .ploverHID, device: "Test diagnostic writer")
+            session.skipPracticePrompt()
+        }
+        session.openRecommendedPractice()
+        var selectedProbe = false
+        for _ in 0..<8 {
+            guard let next = session.run.current?.recommendation,
+                  let expected = next.exercise.target.outlines.first else { break }
+            if next.reason == .keyOmission && next.exercise.id == "key:-T" { selectedProbe = true }
+            for stroke in expected.strokes {
+                session.accept(StenoNotation.parse(stroke.notation())!, origin: .ploverHID, device: "Test diagnostic writer")
+            }
+            if selectedProbe { break }
+        }
+        try expect(selectedProbe, "The native tutor must choose a final-T probe after repeated observed omissions")
+        let rationale = try history.events(student: id).first {
+            $0.recommendationReason == .keyOmission && $0.exerciseID == "key:-T"
+        }
+        try expect(rationale?.recommendationExplanation?.contains("relevant raw strokes") == true
+                    && rationale?.adaptiveParametersVersion == 1,
+                   "The prompt evidence must retain the reason and algorithm revision")
+        try practiceSet(26, named: "verified-transfer")
+        for _ in 0..<26 {
+            session.accept(StenoNotation.parse("KAT")!, origin: .ploverHID, device: "Test diagnostic writer")
+        }
+        try expect(session.learner.omissionDiagnostics(device: "Test diagnostic writer").isEmpty,
+                   "Sustained correct raw attempts must clear the recent diagnostic priority")
     }
 
     private static func testInputAdapters() throws {

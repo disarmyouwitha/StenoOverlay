@@ -78,3 +78,9 @@ Supported validation values are `exactOutline`, `alternativeOutlines`, `translat
 Choose **Multistroke words**, **Sentence copying**, **Local dictation**, or **Programming text** in the drill picker. These are available immediately. Adaptive Practice can introduce connected writing and multistroke material as the learner advances. Use **Undo stroke** to correct a partial outline or **Check outline** to submit it early.
 
 In **Local dictation**, choose **Play dictation**, then write the sentence and choose **Check**. Audio plays through the macOS speech synthesizer. Replaying a prompt is recorded as assistance. Your response timing begins after playback.
+
+### Practice data
+
+Use **Steno → Practice Data** to export the active profile's practice events as JSON, back up the full SQLite practice database, or switch profiles. **Start Fresh Practice Profile** creates a separate learner and preserves the previous profile and its open session.
+
+For database recovery, quit StenoOverlay first. Move the current `practice.sqlite3` and any `practice.sqlite3-wal` or `practice.sqlite3-shm` files into a separate folder together. Copy the backup to `~/Library/Application Support/StenoOverlay/practice.sqlite3` and relaunch. The practice library is stored separately in `library.json`.

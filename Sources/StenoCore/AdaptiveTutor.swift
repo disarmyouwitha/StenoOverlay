@@ -212,15 +212,17 @@ public struct AdaptiveTrainer: Sendable {
     public init(parameters: AdaptiveParameters = AdaptiveParameters()) { self.parameters = parameters }
 
     public func startingDifficulty(from exercises: [ExerciseDefinition], learner: LearnerModel) -> Int {
-        let history = exercises.filter { $0.difficulty >= 2 }.compactMap { exercise -> Int? in
-            guard let skill = exercise.skills.first, let observations = learner.skills[skill.id] else { return nil }
+        var difficultyBySkill: [String: Int] = [:]
+        for exercise in exercises where exercise.difficulty >= 2 {
+            guard let skill = exercise.skills.first, let observations = learner.skills[skill.id] else { continue }
             let dimension: LearningDimension = exercise.target.requiresRecall ? .recall : .motor
-            let estimate = observations.estimate(dimension)
-            return estimate.standing(learner.parameters) == .strong ? exercise.difficulty : nil
+            guard observations.estimate(dimension).standing(learner.parameters) == .strong else { continue }
+            difficultyBySkill[skill.id] = max(difficultyBySkill[skill.id] ?? 1, exercise.difficulty)
         }
-        if history.filter({ $0 >= 4 }).count >= 2 { return 4 }
-        if history.filter({ $0 >= 3 }).count >= 2 { return 3 }
-        if history.filter({ $0 >= 2 }).count >= 3 { return 2 }
+        let known = difficultyBySkill.values
+        if known.filter({ $0 >= 4 }).count >= 2 { return 4 }
+        if known.filter({ $0 >= 3 }).count >= 2 { return 3 }
+        if known.filter({ $0 >= 2 }).count >= 3 { return 2 }
         return 1
     }
 
@@ -231,7 +233,14 @@ public struct AdaptiveTrainer: Sendable {
         })
         let reviews = ReviewScheduler(parameters: parameters)
         let candidates = exercises.filter { $0.selection == .adaptivePool }
-        let nearby = candidates.filter { $0.difficulty <= state.difficulty + 1 }
+        let nearby = candidates.filter { exercise in
+            if exercise.difficulty <= state.difficulty + 1 { return true }
+            // Keep previously practiced material eligible for review when current difficulty falls.
+            guard let id = exercise.skills.first?.id, let history = learner.skills[id] else { return false }
+            let comfortable = learner.parameters.comfortableSeconds(for: exercise.target)
+            return reviews.state(for: history, comfortableSeconds: comfortable)?
+                .isDue(at: date, opportunity: learner.firstAttempts) == true
+        }
         let playable = nearby.isEmpty ? candidates : nearby
         let fresh = playable.filter { !state.selectedIDs.contains($0.id) }
         let available = fresh.isEmpty ? playable : fresh

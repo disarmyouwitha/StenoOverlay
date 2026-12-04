@@ -104,6 +104,7 @@ final class PracticeSession: ObservableObject {
     private var history: EventStore?
     private var hasStartedRun = false
     private var timingActive = false
+    private var practiceEpisodeID: UUID?
     private var recovering = false
     private var clock = PracticeClock()
     private let trainer = AdaptiveTrainer()
@@ -155,6 +156,7 @@ final class PracticeSession: ObservableObject {
     var canPractice: Bool { capturing && !isPracticePaused }
     var isDictation: Bool { run.current?.definition?.delivery == .localDictation }
     var canSubmitPrompt: Bool { canPractice && (!isDictation || dictationStatus == .readyForAnswer) }
+    var canEditText: Bool { canPractice && usesTypedWords && (!isDictation || dictationStatus != .awaitingPlayback) }
     var usesTypedWords: Bool {
         guard mode == .drill else { return false }
         if let validation = run.current?.definition?.target.mode {
@@ -451,9 +453,9 @@ final class PracticeSession: ObservableObject {
         let outline = Outline(strokes: [Stroke(keys: keys)])
         let quality: TimingQuality = origin == .keyboardChord || origin == .ploverHID ? .completedStroke : .unavailable
         let input = InputProvenance(origin: origin, timing: quality, deviceProfile: device)
-        if canSubmitPrompt, input.exposesRawStroke, diagnosticDevice != device { diagnosticDevice = device }
+        if (canSubmitPrompt || canEditText), input.exposesRawStroke, diagnosticDevice != device { diagnosticDevice = device }
         if usesTypedWords {
-            if canSubmitPrompt, timingActive, run.current != nil {
+            if canEditText, timingActive, run.current != nil {
                 persist([strokeEvidence(stroke.outline, outline: outline, input: input)])
             }
             return
@@ -555,6 +557,7 @@ final class PracticeSession: ObservableObject {
     func resumeDrillTiming() {
         guard canPractice, mode == .drill, run.current != nil, !timingActive else { return }
         timingActive = true
+        practiceEpisodeID = UUID()
         if hasStartedRun {
             if !isDictation { clock.resume(at: uptime, recovering: recovering) }
             recovering = false
@@ -589,6 +592,12 @@ final class PracticeSession: ObservableObject {
         var event = PracticeEvent(studentID: studentID, sessionID: run.id, kind: kind,
                                   exerciseID: definition?.id ?? (exercise ?? drill).evidenceID)
         event.exerciseVersion = definition?.version ?? 1
+        event.practiceEpisodeID = practiceEpisodeID
+        if kind == .promptPresented, let recommendation = prompt?.recommendation {
+            event.recommendationReason = recommendation.reason
+            event.recommendationExplanation = recommendation.explanation
+            event.adaptiveParametersVersion = trainer.parameters.version
+        }
         event.theory = definition?.theoryID ?? ploverSettings.system
         event.inputSystem = ploverSettings.system
         event.dictionaryRevision = definition?.dictionaryRevision
@@ -613,6 +622,11 @@ final class PracticeSession: ObservableObject {
 
     private func loadHistory() throws -> EventStore {
         let store = try openHistory()
+        var recoveredProfiles = profiles
+        if recoveredProfiles.discover(try store.studentIDs()) {
+            defaults.set(try JSONEncoder().encode(recoveredProfiles), forKey: PracticeProfiles.defaultsKey)
+            profiles = recoveredProfiles
+        }
         learner = try rebuildLearner(from: store, for: studentID)
         history = store
         return store
@@ -635,6 +649,7 @@ final class PracticeSession: ObservableObject {
         drill = saved?.drill ?? .adaptive
         mode = .drill
         hasStartedRun = saved != nil
+        practiceEpisodeID = nil
         recovering = saved != nil
         isPracticePaused = saved?.manuallyPaused ?? false
         librarySetID = saved?.librarySetID
@@ -1001,7 +1016,7 @@ struct PracticeView: View {
             resetAnswer()
         }
         .onChange(of: session.roundVersion) { _, _ in resetAnswer() }
-        .onChange(of: session.canSubmitPrompt) { _, _ in resetAnswer() }
+        .onChange(of: session.canEditText) { _, _ in resetAnswer() }
         .onChange(of: session.run.promptIndex) { _, _ in resetAnswer() }
         .onChange(of: session.source) { _, _ in resetAnswer() }
         .task(id: draft) {
@@ -1315,11 +1330,12 @@ struct PracticeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black.opacity(0.32 * opacity), in: RoundedRectangle(cornerRadius: 8))
 
-            if session.canSubmitPrompt && session.usesTypedWords && session.run.current != nil {
+            if session.canEditText && session.run.current != nil {
                 HStack {
                     answerField
                     if session.needsExplicitTextSubmit {
-                        Button("Check", action: submitDraft).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Check", action: submitDraft)
+                            .disabled(!session.canSubmitPrompt || draft.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
                 .opacity(opacity)

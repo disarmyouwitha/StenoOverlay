@@ -17,6 +17,15 @@ struct PracticeProfiles: Codable {
         activeID = profile.id
     }
 
+    mutating func discover(_ storedIDs: [String]) -> Bool {
+        var known = Set(profiles.map(\.id))
+        let additional = storedIDs.filter { known.insert($0).inserted }
+        for id in additional {
+            profiles.append(Profile(id: id, name: "Practice profile \(profiles.count + 1)"))
+        }
+        return !additional.isEmpty
+    }
+
     mutating func select(_ id: String) {
         if profiles.contains(where: { $0.id == id }) { activeID = id }
     }

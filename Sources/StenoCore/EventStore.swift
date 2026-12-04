@@ -136,6 +136,20 @@ public final class EventStore {
         }
     }
 
+    public func studentIDs() throws -> [String] {
+        try statement("SELECT student FROM practice_event GROUP BY student ORDER BY MIN(sequence)") { query in
+            var result: [String] = []
+            while true {
+                switch sqlite3_step(query) {
+                case SQLITE_DONE: return result
+                case SQLITE_ROW:
+                    if let student = sqlite3_column_text(query, 0) { result.append(String(cString: student)) }
+                default: throw failure()
+                }
+            }
+        }
+    }
+
     public func checkpoint(student: String) throws -> Data? {
         try storedData("SELECT payload FROM practice_checkpoint WHERE student = ?", student, nil)
     }
