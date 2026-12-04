@@ -15,3 +15,9 @@ Phase 1 completed. All existing drills now persist attempts and actual input pro
 Physical writer and translated-text interactions still need manual verification. Completed-stroke latency measures receipt of a completed chord and applies only to direct inputs. Translated submissions preserve the full submitted draft and are graded using the existing last-word behavior. Detailed multistroke timing, explicit skip controls and an abandonment reason for restarted rounds are pending.
 
 Next is Phase 2 on `codex/adaptive-tutor-phase-02`. Rebuild the student profile from persisted events.
+
+Phase 2 underway on `codex/adaptive-tutor-phase-02` from published Phase 1 commit `a956259`. The learner projection consumes stored events in replay order and keeps physical error diagnostics independent of vocabulary scoring.
+
+Phase 2 completed. The macOS app rebuilds the learner on launch and advances it after durable submissions. The core tracks separate evidence for recognition, recall, motor execution, automaticity and delayed recall. It ranks repeated raw-stroke key omissions and keeps device/context breakdowns. Ten SwiftPM tests passed and the universal macOS build passed strict signature verification.
+
+Runtime hardware validation remains pending. Current diagnostics suggest probes from recent omissions. More nuanced sequence alignment, curriculum graphs and richer diagnosis will come in later phases. Next is Phase 3 on `codex/adaptive-tutor-phase-03` to select and present the next exercise.

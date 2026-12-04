@@ -77,6 +77,7 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var progress = PracticeProgress.load()
     @Published private(set) var run = DrillRun(.bothHands)
     @Published private(set) var historyError: String?
+    @Published private(set) var learner = LearnerModel()
     private var history: EventStore?
     private var hasStartedRun = false
     private var timingActive = false
@@ -86,8 +87,7 @@ final class PracticeSession: ObservableObject {
 
     init() {
         do {
-            let store = try EventStore.openPracticeHistory()
-            history = store
+            let store = try loadHistory()
             if let data = try store.checkpoint(student: EventStore.localStudent) {
                 let saved = try JSONDecoder().decode(PracticeCheckpoint.self, from: data)
                 drill = saved.drill
@@ -301,15 +301,29 @@ final class PracticeSession: ObservableObject {
         return stroke
     }
 
+    private func loadHistory() throws -> EventStore {
+        let store = try EventStore.openPracticeHistory()
+        var rebuilt = LearnerModel()
+        try store.replay(student: EventStore.localStudent) { rebuilt.observe($0) }
+        learner = rebuilt
+        history = store
+        return store
+    }
+
     private func persist(_ events: [PracticeEvent]) {
         do {
             let checkpoint = hasStartedRun ? try JSONEncoder().encode(PracticeCheckpoint(drill: drill, run: run)) : nil
             pendingWrites.append((events, checkpoint))
-            if history == nil { history = try EventStore.openPracticeHistory() }
-            guard let history else { return }
+            let store = try history ?? loadHistory()
             while let write = pendingWrites.first {
-                try history.append(write.events, checkpoint: write.checkpoint)
+                try store.append(write.events, checkpoint: write.checkpoint)
                 pendingWrites.removeFirst()
+                let attempts = write.events.filter { $0.kind == .answerSubmitted }
+                if !attempts.isEmpty {
+                    var updated = learner
+                    for attempt in attempts { updated.observe(attempt) }
+                    learner = updated
+                }
             }
             historyError = nil
         } catch {
