@@ -31,6 +31,7 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public var theoryID: String? = nil
     public var dictionaryRevision: String? = nil
     public var delivery: ExerciseDelivery? = nil
+    public var contrast: ChordContrast? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
                 skills: [SkillDefinition], source: String, selection: ExerciseSelectionPolicy = .adaptivePool,
@@ -69,7 +70,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 1
+    public var version = 2
     public var weaknessWeight = 0.30
     public var reviewWeight = 0.25
     public var utilityWeight = 0.20
@@ -128,7 +129,7 @@ public struct ReviewScheduler: Sendable {
 }
 
 public enum RecommendationReason: String, Codable, Sendable {
-    case keyOmission, dueReview, weakSkill, fluency, newMaterial, reinforcement
+    case keyOmission, keyContrast, dueReview, weakSkill, fluency, newMaterial, reinforcement
 }
 
 public struct AdaptiveRecommendation: Codable, Equatable, Sendable {
@@ -146,6 +147,7 @@ public struct AdaptiveState: Codable, Sendable {
     private var direction = 0
     private var agreements = 0
     private var selections = 0
+    fileprivate var pendingContrast: AdaptiveRecommendation? = nil
 
     private struct Response: Codable, Sendable {
         let correct: Bool
@@ -228,6 +230,7 @@ public struct AdaptiveTrainer: Sendable {
 
     public func recommend(from exercises: [ExerciseDefinition], learner: LearnerModel, at date: Date,
                           state: inout AdaptiveState, device: String? = nil) -> AdaptiveRecommendation? {
+        if let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
         let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics(device: device).map {
             (SkillDefinition.key($0.key).id, $0)
         })
@@ -273,6 +276,28 @@ public struct AdaptiveTrainer: Sendable {
         state.selected(choice.exercise.id, cooldown: parameters.cooldown)
         return AdaptiveRecommendation(exercise: choice.exercise, reason: choice.reason, explanation: choice.explanation,
                                       showInitialHint: choice.novel && choice.exercise.hints == .introduceOutline)
+    }
+
+    private func contrastRecommendation(learner: LearnerModel, state: inout AdaptiveState,
+                                        device: String?) -> AdaptiveRecommendation? {
+        if let next = state.pendingContrast {
+            state.pendingContrast = nil
+            state.selected(next.exercise.id, cooldown: parameters.cooldown)
+            return next
+        }
+        guard state.rotation == 1 || state.rotation == 4 else { return nil }
+        for (pair, observation, replacement) in learner.contrasts(device: device) {
+            let focus = pair.matchedRole
+            guard !state.selectedIDs.contains(pair.skillID), !state.selectedIDs.contains(focus.skillID) else { continue }
+            let focusResults = learner.skills[focus.skillID]?.estimate(.motor).recent
+                .filter { device == nil || $0.deviceProfile == device } ?? []
+            if focusResults.suffix(2).count == 2 && focusResults.suffix(2).allSatisfy(\.correct) { continue }
+            state.pendingContrast = focus.recommendation(observation: observation, substitution: replacement)
+            let first = pair.recommendation(observation: observation, substitution: replacement)
+            state.selected(first.exercise.id, cooldown: parameters.cooldown)
+            return first
+        }
+        return nil
     }
 
     private struct Candidate {

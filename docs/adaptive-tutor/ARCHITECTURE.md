@@ -25,3 +25,5 @@ Multistroke exercises keep a durable draft and individual stroke events. Complet
 Schema v2 indexes events that affect the learner projection. Original v1 rows remain eligible for replay without a payload rewrite. SQLite's backup API copies a consistent database snapshot, including committed writes still in WAL. The app replays all observations into one learner and exports the entire practice history. Previous storage identifiers are kept as provenance, and the open checkpoint remains in its last-used slot.
 
 A practice episode represents an active stretch inside a durable session. A delayed result can count after a later episode in the same continuous round. Older events fall back to the session identifier. Adaptive prompt events keep their reason, explanation and scheduler parameter version for later inspection.
+
+After a successful raw isolation probe, recurring key omissions can lead to a paired comparison and focus chord. The pair shares a vowel from an observed error context where available. A repeated, unambiguous substitution can supply the comparison key. Each role has its own observed outcome and the checkpoint carries the queued second prompt.

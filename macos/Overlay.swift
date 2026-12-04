@@ -591,6 +591,7 @@ final class PracticeSession: ObservableObject {
         var event = PracticeEvent(studentID: historyID, sessionID: run.id, kind: kind,
                                   exerciseID: definition?.id ?? (exercise ?? drill).evidenceID)
         event.exerciseVersion = definition?.version ?? 1
+        event.contrast = definition?.contrast
         event.practiceEpisodeID = practiceEpisodeID
         if kind == .promptPresented, let recommendation = prompt?.recommendation {
             event.recommendationReason = recommendation.reason
@@ -719,7 +720,7 @@ final class PracticeSession: ObservableObject {
         }
         events.append(submitted)
 
-        if attempt.firstTry, var state = run.adaptiveState {
+        if attempt.firstTry, prompt.definition?.contrast == nil, var state = run.adaptiveState {
             let comfortable = learner.parameters.comfortableSeconds(for: target)
             state.observe(correct: correct, assistance: submitted.assistance ?? .none, elapsed: elapsed,
                           comfortableSeconds: comfortable, parameters: trainer.parameters)

@@ -108,6 +108,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var theory: String? = nil
     public var inputSystem: String? = nil
     public var dictionaryRevision: String? = nil
+    public var contrast: ChordContrast? = nil
     public var recommendationReason: RecommendationReason? = nil
     public var recommendationExplanation: String? = nil
     public var adaptiveParametersVersion: Int? = nil

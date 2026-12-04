@@ -216,8 +216,20 @@ struct OverlayRuntimeTests {
             $0.recommendationReason == .keyOmission && $0.exerciseID == "key:-T"
         }
         try expect(rationale?.recommendationExplanation?.contains("relevant raw strokes") == true
-                    && rationale?.adaptiveParametersVersion == 1,
+                    && rationale?.adaptiveParametersVersion == AdaptiveParameters().version,
                    "The prompt evidence must retain the reason and algorithm revision")
+        var contrastRoles = Set<ChordContrast.Role>()
+        for _ in 0..<10 {
+            guard let next = session.run.current?.recommendation, let expected = next.exercise.target.outlines.first else { break }
+            if let contrast = next.exercise.contrast, contrast.key == .rightT { contrastRoles.insert(contrast.role) }
+            for stroke in expected.strokes {
+                session.accept(StenoNotation.parse(stroke.notation())!, origin: .ploverHID, device: "Test diagnostic writer")
+            }
+            if contrastRoles.count == 2 { break }
+        }
+        try expect(contrastRoles == [.comparison, .focus], "The runtime should present a matched pair after correct isolation")
+        let savedRoles = try history.events(student: id).compactMap { $0.kind == .answerSubmitted ? $0.contrast?.role : nil }
+        try expect(Set(savedRoles) == [.comparison, .focus], "History should distinguish the two contrast roles")
         try practiceSet(26, named: "verified-transfer")
         for _ in 0..<26 {
             session.accept(StenoNotation.parse("KAT")!, origin: .ploverHID, device: "Test diagnostic writer")

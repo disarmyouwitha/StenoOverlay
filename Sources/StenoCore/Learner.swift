@@ -77,6 +77,7 @@ public struct SkillObservation: Equatable, Sendable {
     public let date: Date
     public let correct: Bool
     public let assistance: Assistance
+    public let deviceProfile: String?
     public let requiresRecall: Bool
     public let isConnectedText: Bool
     public let elapsed: TimeInterval?
@@ -199,6 +200,7 @@ public struct MotorErrors: Equatable, Sendable {
     public private(set) var substitutions: [KeySubstitution: Int] = [:]
     public private(set) var failedChords: [Stroke: Int] = [:]
     public private(set) var chordOpportunities: [Stroke: Int] = [:]
+    public private(set) var omissionsByChord: [StenoPhysicalKey: [Stroke: Int]] = [:]
     public private(set) var omissionsByHand: [StenoHand: Int] = [:]
     public private(set) var additionsByHand: [StenoHand: Int] = [:]
     public private(set) var unalignedAnswers = 0
@@ -248,6 +250,7 @@ public struct MotorErrors: Equatable, Sendable {
                 if mismatch.missing & key.bit != 0 {
                     keys[key, default: KeyErrors()].missing += 1
                     omissionsByHand[key.hand, default: 0] += 1
+                    omissionsByChord[key, default: [:]][wanted, default: 0] += 1
                 }
             } else {
                 keys[key, default: KeyErrors()].absent += 1
@@ -301,7 +304,7 @@ public struct LearnerModel: Equatable, Sendable {
         let elapsed = input.timing == .completedStroke || input.timing == .submissionOnly ? event.elapsed : nil
         let observation = SkillObservation(eventID: event.id, opportunity: firstAttempts, sessionID: event.sessionID,
                                            episodeID: event.practiceEpisodeID ?? event.sessionID, date: event.date,
-                                           correct: correct, assistance: assistance, requiresRecall: target.requiresRecall,
+                                           correct: correct, assistance: assistance, deviceProfile: input.deviceProfile, requiresRecall: target.requiresRecall,
                                            isConnectedText: target.isConnectedText, elapsed: elapsed)
         let precise = target.mode == .exactOutline || target.mode == .preferredOutline
         let rawMotorTask = precise && input.exposesRawStroke && event.outline != nil && target.outlines.first != nil
@@ -357,6 +360,7 @@ public struct LearnerModel: Equatable, Sendable {
             let timed = SkillObservation(eventID: observation.eventID, opportunity: observation.opportunity, sessionID: observation.sessionID,
                                          episodeID: observation.episodeID, date: observation.date,
                                          correct: observation.correct && elapsed <= limit, assistance: observation.assistance,
+                                         deviceProfile: observation.deviceProfile,
                                          requiresRecall: observation.requiresRecall, isConnectedText: observation.isConnectedText,
                                          elapsed: elapsed)
             history.dimensions[.automaticity, default: SkillEstimate()].add(timed, window: window)

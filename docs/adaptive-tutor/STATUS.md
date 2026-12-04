@@ -2,7 +2,7 @@
 
 Baseline was main at `9975d08`. Its universal build passed. There was no pre-existing automated test suite. Physical writer behavior was not measured as part of the baseline.
 
-Last completed phase is Phase 8 on `codex/adaptive-tutor-phase-08` from Phase 7 at `4d009cc`. The app now replays one learner across all historical storage slots and keeps its last-used checkpoint. The branches are cumulative, and main remains at the baseline.
+Last completed phase is Phase 9 on `codex/adaptive-tutor-phase-09`. Phase 8 at `72d986b` established one personal learner. Phase 9 added scoped, paired chords that follow a successful isolation probe.
 
 | Phase | Branch | Commit | Checkpoint |
 | --- | --- | --- | --- |
@@ -17,8 +17,11 @@ Last completed phase is Phase 8 on `codex/adaptive-tutor-phase-08` from Phase 7 
 
 | 8 | `codex/adaptive-tutor-phase-08` | branch tip | One permanent learner, full local history and backup, profile controls removed |
 
+| 9 | `codex/adaptive-tutor-phase-09` | branch tip | Same-device isolation and paired contrast with separate outcomes |
+
 ## Automated validation
 
+- Phase 9 passed 35 SwiftPM tests, the universal macOS build, and the native isolation-to-contrast runtime checkpoint.
 - Phase 8 passed all 33 SwiftPM tests, the universal build and the native runtime test for mixed historical slots, checkpoint reopening and complete export. Existing event rows and backups retain their original IDs.
 - The core checks include schema v1 migration, 8,000-event deterministic replay, WAL backup, rollback and idempotence checks, alternative outlines, timed multistroke evidence and synthetic learners.
 - The native runtime test exercised the actual macOS practice session with temporary data and simulated input. Repeated omitted final `-T` selected a `-T` probe, saved its rationale, and sustained correct attempts cleared the device-specific diagnostic. The same suite verified restart recovery, controls, imports, local profiles, input decoders and dictation clock separation.
@@ -32,4 +35,4 @@ Last completed phase is Phase 8 on `codex/adaptive-tutor-phase-08` from Phase 7 
 
 ## Next action
 
-Build the Phase 7 tip and try a short adaptive run with the owner's normal writer. Omit final `-T` in several exact-outline attempts, check **Practice Progress**, then switch focus and relaunch to verify that the actual device and accessibility flow meet expectations.
+Build the current phase tip and try a short adaptive run with the owner's normal writer. Omit final `-T` in several exact-outline attempts, check **Practice Progress**, then switch focus and relaunch to verify that the actual device and accessibility flow meet expectations.
