@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let session = PracticeSession()
     private var panel: PracticePanel!
     private var progressWindow: NSWindow?
+    private var libraryWindow: NSWindow?
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
     private var hasPosition = false
@@ -40,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         toggleItem.target = self
         let progress = menu.addItem(withTitle: "Practice Progress…", action: #selector(showProgress), keyEquivalent: "")
         progress.target = self
+        let library = menu.addItem(withTitle: "Practice Library…", action: #selector(showPracticeLibrary), keyEquivalent: "")
+        library.target = self
         let log = menu.addItem(withTitle: "Choose Plover Stroke Log…", action: #selector(choosePloverLog), keyEquivalent: "")
         log.target = self
         menu.addItem(.separator())
@@ -111,6 +114,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate()
         progressWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func showPracticeLibrary() {
+        if libraryWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 400),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Practice Library"
+            window.contentMinSize = NSSize(width: 395, height: 285)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: PracticeLibraryView(session: session, openPractice: { [weak self] id in
+                guard let self else { return }
+                self.session.startLibraryPractice(setID: id)
+                self.showOverlay()
+                self.panel.makeKey()
+            }))
+            window.center()
+            libraryWindow = window
+        }
+        NSApp.activate()
+        libraryWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func choosePloverLog() {

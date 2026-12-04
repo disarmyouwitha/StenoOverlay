@@ -259,7 +259,8 @@ public struct LearnerModel: Equatable, Sendable {
     public mutating func observe(_ event: PracticeEvent) {
         metrics.observe(event)
         guard event.kind == .answerSubmitted, let correct = event.correct,
-              let input = event.input, let target = event.target, let assistance = event.assistance else { return }
+              let input = event.input, let target = event.target, target.mode != .freeWriting,
+              let assistance = event.assistance else { return }
         if event.firstAttempt {
             firstAttempts += 1
             if correct { firstTrySuccesses += 1 }
@@ -279,7 +280,7 @@ public struct LearnerModel: Equatable, Sendable {
                 if recentMotor.count > maxCount { recentMotor.removeFirst() }
             }
         }
-        guard event.firstAttempt, target.mode != .freeWriting else { return }
+        guard event.firstAttempt else { return }
         for skill in Set(event.skillIDs) {
             var history = skills[skill, default: SkillHistory()]
             update(&history, observation: observation, target: target, outlineMatched: event.outline != nil,
@@ -295,13 +296,13 @@ public struct LearnerModel: Equatable, Sendable {
         history.latest.append(observation)
         if history.latest.count > window { history.latest.removeFirst() }
 
-        if outlineMatched, target.text == nil || observation.assistance != .none {
+        if outlineMatched, !target.requiresRecall || observation.assistance != .none {
             history.dimensions[.recognition, default: SkillEstimate()].add(observation, window: window)
         }
         if rawMotorTask {
             history.dimensions[.motor, default: SkillEstimate()].add(observation, window: window)
         }
-        let recalls = target.text != nil && observation.assistance == .none
+        let recalls = target.requiresRecall && observation.assistance == .none
         if recalls {
             history.dimensions[.recall, default: SkillEstimate()].add(observation, window: window)
             if let previous = history.previousRecall, previous.sessionID != observation.sessionID,
@@ -313,7 +314,7 @@ public struct LearnerModel: Equatable, Sendable {
                 history.previousRecall = observation
             }
         }
-        if (recalls || rawMotorTask && target.text == nil), let elapsed = observation.elapsed, elapsed >= 0 {
+        if (recalls || rawMotorTask && !target.requiresRecall), let elapsed = observation.elapsed, elapsed >= 0 {
             let limit = recalls ? parameters.comfortableRecallSeconds : parameters.comfortableMotorSeconds
             let timed = SkillObservation(eventID: observation.eventID, opportunity: observation.opportunity, sessionID: observation.sessionID, date: observation.date,
                                          correct: observation.correct && elapsed <= limit, assistance: observation.assistance,

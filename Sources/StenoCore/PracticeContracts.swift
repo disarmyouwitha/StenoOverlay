@@ -39,11 +39,15 @@ public struct PracticeTarget: Codable, Equatable, Sendable {
     public let mode: ValidationMode
     public var text: String?
     public var outlines: [Outline]
+    public var recallCue: String? = nil
 
-    public init(mode: ValidationMode, text: String? = nil, outlines: [Outline] = []) {
+    public var requiresRecall: Bool { text != nil || recallCue != nil }
+
+    public init(mode: ValidationMode, text: String? = nil, outlines: [Outline] = [], recallCue: String? = nil) {
         self.mode = mode
         self.text = text
         self.outlines = outlines
+        self.recallCue = recallCue
     }
 
     public func accepts(outline: Outline?, text answer: String?) -> Bool {
@@ -91,6 +95,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var interstroke: [TimeInterval]? = nil
     public var input: InputProvenance? = nil
     public var theory: String? = nil
+    public var inputSystem: String? = nil
     public var dictionaryRevision: String? = nil
 
     public init(studentID: String, sessionID: UUID, kind: PracticeEventKind, exerciseID: String) {

@@ -24,11 +24,13 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public let completion: ExerciseCompletionPolicy
     public let difficulty: Int
     public let utility: Double
+    public var theoryID: String? = nil
+    public var dictionaryRevision: String? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
                 skills: [SkillDefinition], source: String, selection: ExerciseSelectionPolicy = .adaptivePool,
                 hints: ExerciseHintPolicy = .none, completion: ExerciseCompletionPolicy = .correctOrSkip,
-                difficulty: Int, utility: Double) {
+                difficulty: Int, utility: Double, theoryID: String? = nil, dictionaryRevision: String? = nil) {
         self.id = id
         self.version = version
         self.cue = cue
@@ -40,6 +42,8 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
         self.completion = completion
         self.difficulty = difficulty
         self.utility = utility
+        self.theoryID = theoryID
+        self.dictionaryRevision = dictionaryRevision
     }
 }
 
@@ -253,9 +257,9 @@ public struct AdaptiveTrainer: Sendable {
         let motor = history.estimate(.motor)
         let recognition = history.estimate(.recognition)
         let recall = history.estimate(.recall)
-        let estimate = exercise.target.text != nil && recall.count > 0 ? recall : (motor.count > 0 ? motor : recognition)
+        let estimate = exercise.target.requiresRecall && recall.count > 0 ? recall : (motor.count > 0 ? motor : recognition)
         let settings = learner.parameters
-        let comfortable = exercise.target.text == nil ? settings.comfortableMotorSeconds : settings.comfortableRecallSeconds
+        let comfortable = exercise.target.requiresRecall ? settings.comfortableRecallSeconds : settings.comfortableMotorSeconds
         let review = reviews.state(for: history, comfortableSeconds: comfortable)
         let due = review?.isDue(at: date, opportunity: learner.firstAttempts) ?? false
         let novel = history.firstTryCount == 0

@@ -58,3 +58,17 @@ Practice text and recent strokes stay in the current tab until you clear them or
 
 - [Apple’s instructions for running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
 - [Plover's English stenotype key map](https://github.com/opensteno/plover/blob/main/plover/system/english_stenotype.py)
+
+### Practice Library
+
+Open **Steno → Practice Library…** to import Plover JSON dictionaries or custom exercises. Arrows move a dictionary up or down in priority. The library resolves plain-text entries using that order and leaves Plover's settings untouched.
+
+- A TXT file uses one word, phrase or sentence per nonempty line. Type or write the whole prompt and choose **Check**.
+- A TSV file has text, a tab, and an outline on each line. Separate accepted outlines with a pipe, such as `KAT|KAT/-S`. If the shorter outline is also a prefix, choose **Check outline** to submit it.
+- JSON version 1 uses an `exercises` array. Each item has a `cue` and can specify `text`, `outlines`, `validation`, and `difficulty` from 1 to 5.
+
+```json
+{"version":1,"exercises":[{"cue":"cat","text":"cat","outlines":["KAT"],"validation":"exactOutline"}]}
+```
+
+Supported validation values are `exactOutline`, `alternativeOutlines`, `translatedText`, `preferredOutline`, and `freeWriting`. Omit `validation` for translated text.

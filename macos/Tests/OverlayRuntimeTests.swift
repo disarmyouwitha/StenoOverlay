@@ -15,9 +15,10 @@ struct OverlayRuntimeTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let path = folder.appendingPathComponent("practice.sqlite3").path
         let open = { try EventStore(path: path) }
+        let libraryPath = folder.appendingPathComponent("library.json")
         var uptime = 100.0
 
-        let initial = PracticeSession(defaults: defaults, openHistory: open, monotonicTime: { uptime })
+        let initial = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(initial.drill == .adaptive, "A new student should see Adaptive Practice")
         initial.drill = .bothHands
         initial.capturing = true
@@ -34,7 +35,7 @@ struct OverlayRuntimeTests {
         try expect(initial.run.completed == 0, "Paused input must not submit an answer")
 
         uptime += 100
-        let restored = PracticeSession(defaults: defaults, openHistory: open, monotonicTime: { uptime })
+        let restored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(restored.run.id == roundID && restored.run.current == prompt, "The open round must survive reopening")
         try expect(restored.isPracticePaused && restored.run.missedStroke == wrong.outline, "Pause and the incorrect attempt must survive reopening")
         restored.capturing = true
@@ -56,7 +57,7 @@ struct OverlayRuntimeTests {
         try expect(events.filter { $0.kind == .promptSkipped }.count == 1, "Skip must be preserved as its own observation")
         try expect(restored.learner.metrics.skippedPrompts == 1, "Live metrics must include the skip")
 
-        let next = PracticeSession(defaults: defaults, openHistory: open, monotonicTime: { uptime })
+        let next = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(next.run.id == roundID && next.run.promptIndex == 2, "Completed and skipped prompts must survive later reopening")
         try expect(next.learner == restored.learner, "Live learning must match replay")
         next.capturing = true
@@ -76,10 +77,36 @@ struct OverlayRuntimeTests {
         next.accept(StenoNotation.parse(adaptiveOutline.notation)!, origin: .keyboardChord)
         try expect(next.run.id == adaptiveID && next.run.completed == 1 && next.run.current?.recommendation?.exercise.id != adaptiveCue,
                    "Adaptive Practice must advance in the same session")
-        let adaptiveRestored = PracticeSession(defaults: defaults, openHistory: open, monotonicTime: { uptime })
+        let adaptiveRestored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(adaptiveRestored.run.id == adaptiveID && adaptiveRestored.run.current == next.run.current,
                    "Adaptive next prompt and rationale must survive restart")
-        print("Overlay runtime passed: recovery, phase clock, pause, skip, shortcuts, adaptive advancement and replay.")
+        let dictionary = folder.appendingPathComponent("personal.json")
+        try Data(#"{"KAT":"cat","KAT/-S":"cat","KA":"cat"}"#.utf8).write(to: dictionary)
+        try adaptiveRestored.importDictionary(from: dictionary)
+        adaptiveRestored.capturing = true
+        adaptiveRestored.resumeDrillTiming()
+        adaptiveRestored.startLibraryPractice()
+        let libraryRound = adaptiveRestored.run.id
+        adaptiveRestored.accept(StenoNotation.parse("KAT")!, origin: .ploverHID)
+        try expect(adaptiveRestored.run.completed == 0, "A valid shorter alternative must remain selectable when it is a prefix")
+        adaptiveRestored.submitPendingOutline()
+        try expect(adaptiveRestored.run.completed == 1, "A valid shorter alternative must be accepted on confirmation")
+        let dictionaryAttempts = try history.events(student: EventStore.localStudent, session: libraryRound)
+            .filter { $0.kind == .answerSubmitted }
+        try expect(dictionaryAttempts.count == 1 && dictionaryAttempts[0].correct == true
+                    && dictionaryAttempts[0].dictionaryRevision?.hasPrefix("stack:") == true,
+                   "Dictionary attempts must retain source revision and validation")
+        let textFile = folder.appendingPathComponent("sentences.txt")
+        try Data("Write the full sentence.\n".utf8).write(to: textFile)
+        try adaptiveRestored.importExercises(from: textFile)
+        adaptiveRestored.startLibraryPractice(setID: adaptiveRestored.library.imports[0].id)
+        try expect(adaptiveRestored.needsExplicitTextSubmit && !adaptiveRestored.submitTypedInput("sentence."),
+                   "A connected text import must compare the entire entry")
+        try expect(adaptiveRestored.submitTypedInput("Write the full sentence."), "The correct imported sentence must finish")
+        let loadedLibrary = try PracticeContent.load(from: libraryPath)
+        try expect(loadedLibrary.dictionaries.count == 1 && loadedLibrary.imports.count == 1,
+                   "Dictionary and exercise files must reload from local storage")
+        print("Overlay runtime passed: recovery, timing, pause, skip, shortcuts, adaptive advancement, replay, and library imports.")
     }
 
     private static func expect(_ result: @autoclosure () -> Bool, _ message: String) throws {

@@ -22,12 +22,12 @@ public struct PracticeMetrics: Equatable, Sendable {
             measuredStrokes += count
             measuredStrokeSeconds += duration
         }
-        guard event.firstAttempt, event.assistance == Assistance.none else { return }
+        guard event.firstAttempt, event.target?.mode != .freeWriting, event.assistance == Assistance.none else { return }
         independentAttempts += 1
         if correct { independentSuccesses += 1 }
         recentIndependent.append(correct)
         if recentIndependent.count > 40 { recentIndependent.removeFirst() }
-        if correct, event.target?.text != nil,
+        if correct, event.target?.requiresRecall == true,
            event.input?.timing == .completedStroke || event.input?.timing == .submissionOnly,
            let elapsed = event.elapsed, elapsed.isFinite, elapsed >= 0 {
             recentRecallSeconds.append(elapsed)

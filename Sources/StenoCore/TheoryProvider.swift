@@ -1,0 +1,107 @@
+import Foundation
+
+public struct TheoryAttribution: Codable, Equatable, Sendable {
+    public let creator: String
+    public let license: String
+    public let resource: String
+}
+
+public struct TheoryConcept: Equatable, Sendable {
+    public let skill: SkillDefinition
+    public let example: Outline
+    public let difficulty: Int
+}
+
+public protocol TheoryProvider: Sendable {
+    var identifier: String { get }
+    var attribution: TheoryAttribution { get }
+    var keys: [StenoPhysicalKey] { get }
+    var concepts: [TheoryConcept] { get }
+    var skillGraph: SkillGraph { get }
+    func recommendedOutline(for text: String) -> Outline?
+    func foundationExercises() -> [ExerciseDefinition]
+    func vocabularyExercises(for words: [String], maximumStrokes: Int) -> [ExerciseDefinition]
+}
+
+public struct LapwingTheory: TheoryProvider {
+    public let identifier = "lapwing"
+    public static let outlineRevision = "lapwing:4ac5d53cf039a2b1f4c484456663c85e7df4e859"
+    public let attribution = TheoryAttribution(
+        creator: "Aerick (Lapwing AIO)", license: "MIT",
+        resource: "https://github.com/aerickt/plover-lapwing-aio/tree/4ac5d53cf039a2b1f4c484456663c85e7df4e859")
+    private let outlines: [String: String]
+
+    public init(bundledOutlines: [String: String]) { outlines = bundledOutlines }
+
+    public var keys: [StenoPhysicalKey] { StenoPhysicalKey.allCases }
+
+    public var concepts: [TheoryConcept] {
+        [
+            ("initial", "Initial B", "PW", SkillDomain.initial, 2),
+            ("initial", "Initial D", "TK", .initial, 2),
+            ("initial", "Initial F", "TP", .initial, 2),
+            ("initial", "Initial L", "HR", .initial, 2),
+            ("initial", "Initial M", "PH", .initial, 2),
+            ("final", "Final T", "-T", .final, 2),
+            ("final", "Final S", "-S", .final, 2),
+            ("final", "Final N", "-PB", .final, 2),
+            ("final", "Final M", "-PL", .final, 2),
+            ("vowel", "Long I", "AOEU", .vowel, 3)
+        ].compactMap { category, cue, notation, domain, difficulty in
+            guard let outline = Outline(notation), let stroke = outline.strokes.first else { return nil }
+            let skill = SkillDefinition(id: "lapwing.\(category):\(notation)", label: cue, domain: domain,
+                                        prerequisites: stroke.keys.map { SkillDefinition.key($0).id })
+            return TheoryConcept(skill: skill, example: outline, difficulty: difficulty)
+        }
+    }
+
+    public var skillGraph: SkillGraph {
+        SkillGraph(keys.map(SkillDefinition.key) + concepts.map(\.skill))
+    }
+
+    public func recommendedOutline(for text: String) -> Outline? {
+        outlines[text.lowercased()].flatMap(Outline.init)
+    }
+
+    public func foundationExercises() -> [ExerciseDefinition] {
+        let individual = keys.filter { $0 != .number && $0 != .star }.compactMap { key -> ExerciseDefinition? in
+            let stroke = Stroke(keys: [key])
+            guard let outline = Outline(strokes: [stroke]) else { return nil }
+            let skill = SkillDefinition.key(key)
+            return ExerciseDefinition(id: skill.id, cue: stroke.notation(),
+                                      target: PracticeTarget(mode: .exactOutline, outlines: [outline]), skills: [skill],
+                                      source: "StenoOverlay foundations", difficulty: 1, utility: 0.85)
+        }
+        let combinations = ["ST", "TK", "PW", "HR", "-FR", "-PB", "-LG", "-TS", "-DZ", "AO", "EU", "AE",
+                            "AOE", "AOEU", "SA", "OE", "AF", "TO", "RET", "AT", "ET", "AFT", "S-R", "H-T", "TK-PB"]
+        let chords = combinations.compactMap { notation -> ExerciseDefinition? in
+            guard let outline = Outline(notation), let stroke = outline.strokes.first else { return nil }
+            let skill = SkillDefinition.chord(stroke)
+            return ExerciseDefinition(id: skill.id, cue: outline.notation,
+                                      target: PracticeTarget(mode: .exactOutline, outlines: [outline]), skills: [skill],
+                                      source: "StenoOverlay foundations", difficulty: 2, utility: 0.72)
+        }
+        let theory = concepts.map { concept in
+            ExerciseDefinition(id: concept.skill.id, cue: concept.skill.label,
+                               target: PracticeTarget(mode: .exactOutline, outlines: [concept.example], recallCue: concept.skill.label),
+                               skills: [concept.skill], source: "StenoOverlay Lapwing concepts", hints: .introduceOutline,
+                               difficulty: concept.difficulty, utility: 0.70, theoryID: identifier)
+        }
+        return individual + chords + theory
+    }
+
+    public func vocabularyExercises(for words: [String], maximumStrokes: Int) -> [ExerciseDefinition] {
+        words.enumerated().compactMap { index, word in
+            guard let outline = recommendedOutline(for: word), outline.strokes.count <= maximumStrokes else { return nil }
+            let commonKeys = Set(outline.strokes.flatMap(\.keys)).sorted { $0.rawValue < $1.rawValue }
+            let skill = SkillDefinition(id: "word:" + word, label: word, domain: .word,
+                                        prerequisites: commonKeys.map { SkillDefinition.key($0).id })
+            return ExerciseDefinition(id: "lapwing.word." + word, cue: word,
+                                      target: PracticeTarget(mode: .exactOutline, text: word, outlines: [outline]),
+                                      skills: [skill], source: "Bundled Lapwing outlines", hints: .introduceOutline,
+                                      difficulty: outline.strokes.count == 1 ? 3 : 4,
+                                      utility: max(0.45, 1 - Double(index) / 600),
+                                      theoryID: identifier, dictionaryRevision: Self.outlineRevision)
+        }
+    }
+}

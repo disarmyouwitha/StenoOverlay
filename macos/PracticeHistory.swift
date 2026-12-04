@@ -4,11 +4,12 @@ struct PracticeCheckpoint: Codable {
     let drill: PracticeDrill
     let run: DrillRun
     var manuallyPaused: Bool? = nil
+    var librarySetID: String? = nil
 }
 
 extension DrillPrompt {
     func evidenceTarget(translated: Bool) -> PracticeTarget {
-        if let recommendation { return recommendation.exercise.target }
+        if let definition { return definition.target }
         if translated {
             return PracticeTarget(mode: .translatedText, text: word, outlines: hint.flatMap(Outline.init).map { [$0] } ?? [])
         }
@@ -16,7 +17,7 @@ extension DrillPrompt {
     }
 
     var evidenceSkills: [String] {
-        if let recommendation { return recommendation.exercise.skills.map(\.id) }
+        if let definition { return definition.skills.map(\.id) }
         if let word { return ["word:" + word] }
         guard let stroke = Stroke(outline) else { return [] }
         if stroke.keys.count == 1, let key = stroke.keys.first { return ["key:" + key.rawValue] }

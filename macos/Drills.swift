@@ -6,6 +6,9 @@ struct DrillPrompt: Codable, Equatable {
     let word: String?
     let hint: String?
     var recommendation: AdaptiveRecommendation? = nil
+    var orderedExercise: ExerciseDefinition? = nil
+
+    var definition: ExerciseDefinition? { recommendation?.exercise ?? orderedExercise }
 
     init(_ outline: String, cue: String? = nil) {
         self.outline = outline
@@ -28,6 +31,14 @@ struct DrillPrompt: Codable, Equatable {
         word = exercise.target.text
         hint = recommendation.showInitialHint ? exercise.target.outlines.first?.notation : nil
         self.recommendation = recommendation
+    }
+
+    init(exercise: ExerciseDefinition) {
+        cue = exercise.cue
+        outline = exercise.target.outlines.first?.notation ?? exercise.target.text ?? ""
+        word = exercise.target.text
+        hint = exercise.hints == .introduceOutline ? exercise.target.outlines.first?.notation : nil
+        orderedExercise = exercise
     }
 
     static let lapwingOutlines: [String: String] = {
@@ -61,6 +72,7 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
     case commonWords = "Common words"
     case rhyme = "Rhyme"
     case trouble = "Trouble words"
+    case library = "Practice Library"
 
     var id: Self { self }
 
@@ -74,6 +86,7 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
         case .commonWords: return "manual.common-words"
         case .rhyme: return "manual.rhyme"
         case .trouble: return "manual.trouble"
+        case .library: return "library"
         }
     }
 
@@ -90,7 +103,7 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
     func prompts(wordLimit: Int = 300, roundSize: Int = 20, progress: PracticeProgress = .init(),
                  words: PracticeWords = .bundled) -> [DrillPrompt] {
         switch self {
-        case .adaptive:
+        case .adaptive, .library:
             return []
         case .bothHands:
             let left = ["S", "T", "K", "P", "W", "H", "R", "A", "O"]
@@ -156,7 +169,14 @@ struct DrillRun: Codable {
         var firstTry: Bool { number == 1 }
     }
 
+    struct CapturedStroke: Codable {
+        let stroke: Stroke
+        let notation: String
+        let input: InputProvenance
+    }
+
     var id = UUID()
+    var pendingStrokes: [CapturedStroke]? = nil
     private(set) var prompts: [DrillPrompt]
     var adaptiveState: AdaptiveState? = nil
     private(set) var completed = 0
@@ -206,6 +226,7 @@ struct DrillRun: Codable {
         missedStroke = nil
         attemptsOnPrompt = 0
         revealedAssistance = nil
+        pendingStrokes = nil
     }
 
     mutating func submit(_ answer: String, correct: Bool) -> Attempt? {
