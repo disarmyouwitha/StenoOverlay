@@ -62,7 +62,6 @@ final class StorageHardeningTests: XCTestCase {
         try reopened.checkIntegrity()
         XCTAssertEqual(try reopened.events(student: "local"), [local])
         XCTAssertEqual(try reopened.events(student: "other"), [other])
-        XCTAssertEqual(try reopened.studentIDs(), ["local", "other"])
         XCTAssertEqual(try reopened.checkpoint(student: "local"), Data([9]))
         let archive = try JSONDecoder().decode(PracticeArchive.self, from: Data(contentsOf: export))
         XCTAssertEqual(archive.version, 1)

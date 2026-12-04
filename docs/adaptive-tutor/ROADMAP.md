@@ -10,6 +10,9 @@
 | 5 | 05 | Theory provider, Plover dictionaries, curriculum and imported exercises |
 | 6 | 06 | Connected writing, multistroke analysis and advanced activities |
 | 7 | 07 | Synthetic learners, replay and storage hardening |
+| 8 | 08 | Focus on a single personal learner while preserving evidence and recovery |
+| 9 | 09 | Evidence-led key isolation and controlled contrast drills |
+| 10 | 10 | Dictionary-aware transfer and delayed verification |
 
 Each branch starts from its predecessor. Run package tests and the native build before pushing each completed checkpoint.
 

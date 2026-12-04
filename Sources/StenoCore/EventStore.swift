@@ -136,20 +136,6 @@ public final class EventStore {
         }
     }
 
-    public func studentIDs() throws -> [String] {
-        try statement("SELECT student FROM practice_event GROUP BY student ORDER BY MIN(sequence)") { query in
-            var result: [String] = []
-            while true {
-                switch sqlite3_step(query) {
-                case SQLITE_DONE: return result
-                case SQLITE_ROW:
-                    if let student = sqlite3_column_text(query, 0) { result.append(String(cString: student)) }
-                default: throw failure()
-                }
-            }
-        }
-    }
-
     public func checkpoint(student: String) throws -> Data? {
         try storedData("SELECT payload FROM practice_checkpoint WHERE student = ?", student, nil)
     }
@@ -160,19 +146,18 @@ public final class EventStore {
         return events
     }
 
-    public func replay(student: String, session: UUID? = nil, skill: String? = nil, learningOnly: Bool = false,
+    public func replay(student: String? = nil, session: UUID? = nil, skill: String? = nil, learningOnly: Bool = false,
                        _ receive: (PracticeEvent) throws -> Void) throws {
         var sql = "SELECT e.payload FROM practice_event e"
         if skill != nil { sql += " JOIN event_skill s ON s.event = e.sequence" }
-        sql += " WHERE e.student = ?"
-        if session != nil { sql += " AND e.session = ?" }
-        if skill != nil { sql += " AND s.skill = ?" }
-        if learningOnly { sql += " AND e.affects_learner = 1" }
+        let filters: [(String, String?)] = [("e.student", student), ("e.session", session?.uuidString), ("s.skill", skill)]
+        let bound = filters.compactMap { column, value in value.map { (column + " = ?", $0) } }
+        var clauses = bound.map(\.0)
+        if learningOnly { clauses.append("e.affects_learner = 1") }
+        if !clauses.isEmpty { sql += " WHERE " + clauses.joined(separator: " AND ") }
         sql += " ORDER BY e.sequence"
         try statement(sql) { query in
-            try bind(student, to: query, at: 1)
-            if let session { try bind(session.uuidString, to: query, at: 2) }
-            if let skill { try bind(skill, to: query, at: session == nil ? 2 : 3) }
+            for (index, filter) in bound.enumerated() { try bind(filter.1, to: query, at: Int32(index + 1)) }
             while true {
                 switch sqlite3_step(query) {
                 case SQLITE_DONE: return
@@ -239,9 +224,11 @@ public final class EventStore {
         }
     }
 
-    public func export(student: String, to url: URL) throws {
+    public func export(student: String? = nil, to url: URL) throws {
         try validateExportLocation(url)
-        let archive = PracticeArchive(studentID: student, events: try events(student: student))
+        var history: [PracticeEvent] = []
+        try replay(student: student) { history.append($0) }
+        let archive = PracticeArchive(studentID: student, events: history)
         let exportEncoder = JSONEncoder()
         exportEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try exportEncoder.encode(archive).write(to: url, options: .atomic)

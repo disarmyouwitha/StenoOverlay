@@ -14,4 +14,4 @@
 - Connected text is graded as a whole. Programming prompts preserve case. The initial scheduler uses accuracy and review evidence for longer connected material because a single-word latency threshold would misclassify those responses.
 - Dictation uses the selected local macOS speech voice and explicitly starts playback on request. Replaying an already delivered prompt is assisted exposure. Speech time and response time remain separate. No fixed WPM target is applied.
 - Use separate active-episode and durable-session identifiers. This lets the learner recognize delayed recall across interruptions without resetting a continuous drill.
-- Start Fresh switches to a new local profile and keeps the old profile recoverable. An SQLite backup contains all profiles' evidence. JSON export contains the active profile's events. The app rebuilds the profile chooser from stored student IDs if preferences were lost.
+- StenoOverlay serves one person. Prior storage slots contribute to the same learner, with the last-used checkpoint and legacy aggregates intact. Retain SQLite backup and JSON export. Remove profile creation and switching.

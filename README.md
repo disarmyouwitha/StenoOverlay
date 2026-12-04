@@ -81,6 +81,6 @@ In **Local dictation**, choose **Play dictation**, then write the sentence and c
 
 ### Practice data
 
-Use **Steno → Practice Data** to export the active profile's practice events as JSON, back up the full SQLite practice database, or switch profiles. **Start Fresh Practice Profile** creates a separate learner and preserves the previous profile and its open session.
+Use **Steno → Practice Data** to export your practice events as JSON or back up the local SQLite practice database. Older event identifiers remain in the export as provenance. StenoOverlay combines those observations into one personal learner.
 
 For database recovery, quit StenoOverlay first. Move the current `practice.sqlite3` and any `practice.sqlite3-wal` or `practice.sqlite3-shm` files into a separate folder together. Copy the backup to `~/Library/Application Support/StenoOverlay/practice.sqlite3` and relaunch. The practice library is stored separately in `library.json`.

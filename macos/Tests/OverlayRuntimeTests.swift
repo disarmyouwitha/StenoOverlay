@@ -156,27 +156,34 @@ struct OverlayRuntimeTests {
                    "Speech duration must be separate from the student's response interval")
         try expect(adaptiveRestored.learner.skills["dictation:1"]?.estimate(.recall).count == 1,
                    "Connected dictation must contribute recall evidence")
-        let learnerBeforeReset = adaptiveRestored.learner
-        let roundBeforeReset = adaptiveRestored.run.id
-        try adaptiveRestored.createPracticeProfile()
-        try expect(adaptiveRestored.learner.firstAttempts == 0 && adaptiveRestored.profiles.profiles.count == 2,
-                   "A fresh profile must isolate learner evidence")
-        let freshID = adaptiveRestored.profiles.activeID
-        let reopenedFresh = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
-        try expect(reopenedFresh.profiles.activeID == freshID && reopenedFresh.learner.firstAttempts == 0,
-                   "The fresh profile choice must survive relaunch")
-        try adaptiveRestored.selectPracticeProfile(EventStore.localStudent)
-        try expect(adaptiveRestored.learner == learnerBeforeReset && adaptiveRestored.run.id == roundBeforeReset,
-                   "Switching back must restore previous learner evidence and checkpoint")
-        try testAdaptiveLoop(adaptiveRestored, history: history, folder: folder)
+        let oldSlot = UUID().uuidString
+        try defaults.set(JSONSerialization.data(withJSONObject: ["activeID": oldSlot]), forKey: "localPracticeProfiles.v1")
+        var preserved = PracticeEvent(studentID: oldSlot, sessionID: UUID(), kind: .answerSubmitted, exerciseID: "legacy")
+        preserved.target = PracticeTarget(mode: .translatedText, text: "legacy")
+        preserved.skillIDs = ["word:legacy"]
+        preserved.correct = true
+        preserved.attemptNumber = 1
+        preserved.assistance = Assistance.none
+        preserved.input = InputProvenance(origin: .translatedText, timing: .submissionOnly)
+        let checkpoint = try JSONEncoder().encode(PracticeCheckpoint(drill: .dictation, run: adaptiveRestored.run))
+        try history.append([preserved], checkpoint: checkpoint)
+        let personal = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
+        try expect(personal.learner.skills["word:legacy"]?.firstTryCount == 1
+                    && personal.learner.skills["dictation:1"]?.firstTryCount == 1
+                    && personal.run.id == dictationRound, "Prior storage slots must replay into one learner and preserve the last open round")
+        let export = folder.appendingPathComponent("personal-history.json")
+        try personal.exportPractice(to: export)
+        let archive = try JSONDecoder().decode(PracticeArchive.self, from: Data(contentsOf: export))
+        try expect(Set(archive.events.map(\.studentID)) == [EventStore.localStudent, oldSlot], "Personal export must preserve both old storage slots")
+        personal.capturing = true
+        personal.resumeDrillTiming()
+        try testAdaptiveLoop(personal, history: history, folder: folder, id: oldSlot)
         try testInputAdapters()
-        print("Overlay runtime passed: practice, recovery, inputs, imports, multistroke, simulated dictation, and local profiles.")
+        print("Overlay runtime passed: practice, recovery, inputs, imports, multistroke, simulated dictation, and personal history compatibility.")
     }
 
     @MainActor
-    private static func testAdaptiveLoop(_ session: PracticeSession, history: EventStore, folder: URL) throws {
-        try session.createPracticeProfile()
-        let id = session.profiles.activeID
+    private static func testAdaptiveLoop(_ session: PracticeSession, history: EventStore, folder: URL, id: String) throws {
         func practiceSet(_ count: Int, named name: String) throws {
             let data = try JSONSerialization.data(withJSONObject: [
                 "version": 1,

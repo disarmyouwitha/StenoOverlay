@@ -2,7 +2,7 @@
 
 Baseline was main at `9975d08`. Its universal build passed. There was no pre-existing automated test suite. Physical writer behavior was not measured as part of the baseline.
 
-Last completed phase is Phase 7. Current implementation branch is `codex/adaptive-tutor-phase-07`. Its tip contains the tested final checkpoint, including delayed recall across resumed episodes and persistent selection reasons. The branches are cumulative, and main remains at the baseline.
+Last completed phase is Phase 8 on `codex/adaptive-tutor-phase-08` from Phase 7 at `4d009cc`. The app now replays one learner across all historical storage slots and keeps its last-used checkpoint. The branches are cumulative, and main remains at the baseline.
 
 | Phase | Branch | Commit | Checkpoint |
 | --- | --- | --- | --- |
@@ -15,9 +15,12 @@ Last completed phase is Phase 7. Current implementation branch is `codex/adaptiv
 | 6 | `codex/adaptive-tutor-phase-06` | `13c19c7` | Connected writing, multistroke alignment, transitions, local dictation and programming text |
 | 7 | `codex/adaptive-tutor-phase-07` | `769995e` | Published intermediate checkpoint with SQLite v2, backups, device-aware diagnostics, local profiles and simulations |
 
+| 8 | `codex/adaptive-tutor-phase-08` | branch tip | One permanent learner, full local history and backup, profile controls removed |
+
 ## Automated validation
 
-- All 33 SwiftPM tests passed, including schema v1 migration, 8,000-event deterministic replay, WAL backup, rollback and idempotence checks, alternative outlines, timed multistroke evidence and synthetic learners.
+- Phase 8 passed all 33 SwiftPM tests, the universal build and the native runtime test for mixed historical slots, checkpoint reopening and complete export. Existing event rows and backups retain their original IDs.
+- The core checks include schema v1 migration, 8,000-event deterministic replay, WAL backup, rollback and idempotence checks, alternative outlines, timed multistroke evidence and synthetic learners.
 - The native runtime test exercised the actual macOS practice session with temporary data and simulated input. Repeated omitted final `-T` selected a `-T` probe, saved its rationale, and sustained correct attempts cleared the device-specific diagnostic. The same suite verified restart recovery, controls, imports, local profiles, input decoders and dictation clock separation.
 - Universal arm64 and x86_64 builds passed at each checkpoint, including the final Phase 7 build. The final bundle passed strict signature verification.
 

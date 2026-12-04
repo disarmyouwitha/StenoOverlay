@@ -50,9 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let dataMenu = NSMenu(title: "Practice Data")
         for (title, action) in [
             ("Export Practice Events…", #selector(exportPractice)),
-            ("Back Up Practice Database…", #selector(backUpPractice)),
-            ("Start Fresh Practice Profile…", #selector(createPracticeProfile)),
-            ("Switch Practice Profile…", #selector(selectPracticeProfile))
+            ("Back Up Practice Database…", #selector(backUpPractice))
         ] {
             dataMenu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
@@ -165,46 +163,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             if backup { try session.backUpPractice(to: url) } else { try session.exportPractice(to: url) }
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-
-    @objc private func createPracticeProfile() {
-        let alert = NSAlert()
-        alert.messageText = "Start a fresh practice profile?"
-        alert.informativeText = "Your existing history and current session will be available under Switch Practice Profile."
-        alert.addButton(withTitle: "Start Fresh")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            try session.createPracticeProfile()
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-
-    @objc private func selectPracticeProfile() {
-        let profiles = session.profiles.profiles
-        let activeID = session.profiles.activeID
-        let alert = NSAlert()
-        alert.messageText = "Switch Practice Profile"
-        guard profiles.count > 1 else {
-            alert.informativeText = "There is one practice profile on this Mac."
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
-            return
-        }
-        let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26))
-        choices.setAccessibilityLabel("Practice profile")
-        choices.addItems(withTitles: profiles.map { $0.id == activeID ? $0.name + " (current)" : $0.name })
-        choices.selectItem(at: profiles.firstIndex { $0.id == activeID } ?? 0)
-        alert.accessoryView = choices
-        alert.addButton(withTitle: "Switch")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn, profiles.indices.contains(choices.indexOfSelectedItem) else { return }
-        do {
-            try session.selectPracticeProfile(profiles[choices.indexOfSelectedItem].id)
         } catch {
             NSAlert(error: error).runModal()
         }

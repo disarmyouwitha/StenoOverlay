@@ -5,6 +5,15 @@ struct PracticeCheckpoint: Codable {
     let run: DrillRun
     var manuallyPaused: Bool? = nil
     var librarySetID: String? = nil
+
+    // Keep writing to the last-used checkpoint slot from builds that offered profiles.
+    static func historyID(from defaults: UserDefaults) -> String {
+        struct PreviousSelection: Decodable { let activeID: String }
+        guard let stored = defaults.data(forKey: "localPracticeProfiles.v1"),
+              let id = try? JSONDecoder().decode(PreviousSelection.self, from: stored).activeID,
+              UUID(uuidString: id) != nil else { return EventStore.localStudent }
+        return id
+    }
 }
 
 extension DrillPrompt {

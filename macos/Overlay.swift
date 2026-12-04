@@ -23,7 +23,7 @@ enum StrokeSource: String, CaseIterable {
 final class PracticeSession: ObservableObject {
     @Published var mode = PracticeMode.drill {
         didSet {
-            guard !applyingProfile, mode != oldValue else { return }
+            guard !restoringCheckpoint, mode != oldValue else { return }
             if oldValue == .drill { pauseDrillTiming() }
             resetChord()
             resumeDrillTiming()
@@ -63,7 +63,7 @@ final class PracticeSession: ObservableObject {
     }()
     @Published var drill = PracticeDrill.adaptive {
         didSet {
-            if !applyingProfile && drill != oldValue { restart(ending: oldValue) }
+            if !restoringCheckpoint && drill != oldValue { restart(ending: oldValue) }
         }
     }
     @Published var wordLimit = 300 {
@@ -82,9 +82,8 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var run = DrillRun(prompts: [])
     @Published private(set) var historyError: String?
     @Published private(set) var learner = LearnerModel()
-    @Published private(set) var profiles = PracticeProfiles()
-    private var applyingProfile = false
-    private var studentID: String { profiles.activeID }
+    private var restoringCheckpoint = false
+    private let historyID: String
     @Published private(set) var diagnosticDevice: String?
     @Published private(set) var isPracticePaused = false
     enum DictationStatus { case awaitingPlayback, playing, readyForAnswer }
@@ -115,6 +114,7 @@ final class PracticeSession: ObservableObject {
          libraryURL: URL? = PracticeContent.defaultURL, speech: PracticeSpeech? = nil,
          monotonicTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.defaults = defaults
+        historyID = PracticeCheckpoint.historyID(from: defaults)
         self.openHistory = openHistory
         self.libraryURL = libraryURL
         self.speech = speech ?? SystemPracticeSpeech()
@@ -124,8 +124,7 @@ final class PracticeSession: ObservableObject {
         wordLimit = defaults.object(forKey: "drillWordLimit") as? Int ?? 300
         roundSize = defaults.object(forKey: "drillRoundSize") as? Int ?? 20
         shortcutsEnabled = defaults.object(forKey: "practiceShortcutsEnabled") as? Bool ?? true
-        profiles = PracticeProfiles.load(defaults: defaults)
-        progress = PracticeProgress.load(defaults: defaults, studentID: studentID)
+        progress = PracticeProgress.load(defaults: defaults, studentID: historyID)
         do {
             applyLibrary(try PracticeContent.load(from: libraryURL))
         } catch {
@@ -133,7 +132,7 @@ final class PracticeSession: ObservableObject {
         }
         do {
             let store = try loadHistory()
-            if let saved = try restoreCheckpoint(from: store, for: studentID) { restoreRun(saved) }
+            if let saved = try restoreCheckpoint(from: store, for: historyID) { restoreRun(saved) }
         } catch {
             historyError = "Practice history: " + error.localizedDescription
         }
@@ -589,7 +588,7 @@ final class PracticeSession: ObservableObject {
     private func evidence(_ kind: PracticeEventKind, prompt: DrillPrompt? = nil, index: Int? = nil,
                           exercise: PracticeDrill? = nil) -> PracticeEvent {
         let definition = prompt?.definition
-        var event = PracticeEvent(studentID: studentID, sessionID: run.id, kind: kind,
+        var event = PracticeEvent(studentID: historyID, sessionID: run.id, kind: kind,
                                   exerciseID: definition?.id ?? (exercise ?? drill).evidenceID)
         event.exerciseVersion = definition?.version ?? 1
         event.practiceEpisodeID = practiceEpisodeID
@@ -622,20 +621,11 @@ final class PracticeSession: ObservableObject {
 
     private func loadHistory() throws -> EventStore {
         let store = try openHistory()
-        var recoveredProfiles = profiles
-        if recoveredProfiles.discover(try store.studentIDs()) {
-            defaults.set(try JSONEncoder().encode(recoveredProfiles), forKey: PracticeProfiles.defaultsKey)
-            profiles = recoveredProfiles
-        }
-        learner = try rebuildLearner(from: store, for: studentID)
+        var rebuilt = LearnerModel()
+        try store.replay(learningOnly: true) { rebuilt.observe($0) }
+        learner = rebuilt
         history = store
         return store
-    }
-
-    private func rebuildLearner(from store: EventStore, for id: String) throws -> LearnerModel {
-        var rebuilt = LearnerModel()
-        try store.replay(student: id, learningOnly: true) { rebuilt.observe($0) }
-        return rebuilt
     }
 
     private func restoreCheckpoint(from store: EventStore, for id: String) throws -> PracticeCheckpoint? {
@@ -644,8 +634,8 @@ final class PracticeSession: ObservableObject {
     }
 
     private func restoreRun(_ saved: PracticeCheckpoint?) {
-        applyingProfile = true
-        defer { applyingProfile = false }
+        restoringCheckpoint = true
+        defer { restoringCheckpoint = false }
         drill = saved?.drill ?? .adaptive
         mode = .drill
         hasStartedRun = saved != nil
@@ -656,45 +646,8 @@ final class PracticeSession: ObservableObject {
         run = saved?.run ?? makeRun()
     }
 
-    func createPracticeProfile() throws {
-        var selection = profiles
-        selection.create()
-        try switchPracticeProfile(to: selection)
-    }
-
-    func selectPracticeProfile(_ id: String) throws {
-        var selection = profiles
-        selection.select(id)
-        try switchPracticeProfile(to: selection)
-    }
-
-    private func switchPracticeProfile(to selection: PracticeProfiles) throws {
-        guard selection.activeID != studentID else { return }
-        let store = try flushPracticeHistory()
-        let updatedLearner = try rebuildLearner(from: store, for: selection.activeID)
-        let checkpoint = try restoreCheckpoint(from: store, for: selection.activeID)
-        let savedSelection = try JSONEncoder().encode(selection)
-        let wasPracticing = timingActive
-        pauseDrillTiming()
-        do {
-            _ = try flushPracticeHistory()
-        } catch {
-            if wasPracticing { resumeDrillTiming() }
-            throw error
-        }
-        profiles = selection
-        defaults.set(savedSelection, forKey: PracticeProfiles.defaultsKey)
-        learner = updatedLearner
-        diagnosticDevice = nil
-        progress = PracticeProgress.load(defaults: defaults, studentID: studentID)
-        restoreRun(checkpoint)
-        roundVersion += 1
-        resetChord()
-        resumeDrillTiming()
-    }
-
     func exportPractice(to url: URL) throws {
-        try flushPracticeHistory().export(student: studentID, to: url)
+        try flushPracticeHistory().export(to: url)
     }
 
     func backUpPractice(to url: URL) throws {
@@ -790,7 +743,7 @@ final class PracticeSession: ObservableObject {
             progress.finish(PracticeRound(date: Date(), template: drill.rawValue, completed: run.completed,
                                           firstTry: run.firstTry, attempts: run.attempts))
         }
-        if attempt.prompt.word != nil || run.current == nil { progress.save(defaults: defaults, studentID: studentID) }
+        if attempt.prompt.word != nil || run.current == nil { progress.save(defaults: defaults, studentID: historyID) }
         return correct
     }
 
