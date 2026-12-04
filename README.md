@@ -7,6 +7,7 @@ Open `build/Steno Overlay.app` on macOS 14 or later. The floating panel opens at
 - **Keys** displays the steno layout and keeps the most recent stroke lit. The layout follows Plover’s selected steno system and shows the upper-left key as `#` for Lapwing.
 - **Drill** includes **Both hands** (50 single keys, 25 per hand), **Finger drills** (20 shuffled chords), vowel chords, and one-stroke words.
 - **Common words** draws 10, 20, or 50 prompts from the top 300, 500, or 1,000 words. Up to a third of a round revisits trouble words from the selected pool. **Rhyme** groups 30 prompts by sound. **Trouble words** gives you a focused round drawn from your practice history. **Restart** generates a fresh round.
+- Word drills show a Lapwing outline beneath each prompt. A slash separates consecutive strokes.
 - Open **Steno → Practice Progress…** in the Mac menu bar to see first-try accuracy, strong words, and words that need review in a separate window. The app saves first tries, misses, and response times locally.
 - **Text** accepts translations from Plover or your writer’s onboard dictionary. Click the text area and write.
 - Drag the title to move the panel and either bottom corner to resize it. The **Opacity** slider fades the panel and controls while keeping green lettering fully visible.

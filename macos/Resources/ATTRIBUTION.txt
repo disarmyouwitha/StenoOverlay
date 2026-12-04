@@ -12,3 +12,10 @@ Rhyme groups derived from the Carnegie Mellon Pronouncing Dictionary.
 https://github.com/cmusphinx/cmudict
 Copyright (C) 1993–2015 Carnegie Mellon University.
 See CMUdict-LICENSE.txt for the full notice and terms.
+
+LapwingOutlines.json contains drill hints derived from Lapwing AIO's base,
+UK additions, and proper nouns dictionaries.
+https://github.com/aerickt/plover-lapwing-aio/tree/4ac5d53cf039a2b1f4c484456663c85e7df4e859/plover_lapwing/dictionaries
+Copyright (c) 2024 Aerick. See Lapwing-LICENSE.txt for the MIT license.
+Each hint was verified with Plover's Lapwing system. For words without a direct
+translation, the list uses verified suffix or fingerspelling sequences.

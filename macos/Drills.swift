@@ -4,18 +4,28 @@ struct DrillPrompt: Equatable {
     let cue: String
     let outline: String
     let word: String?
+    let hint: String?
 
     init(_ outline: String, cue: String? = nil) {
         self.outline = outline
         self.cue = cue ?? outline
         self.word = cue?.lowercased()
+        hint = cue == nil ? nil : outline
     }
 
     init(word: String) {
         cue = word
         outline = word
         self.word = word
+        hint = Self.lapwingOutlines[word]
     }
+
+    private static let lapwingOutlines: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "LapwingOutlines", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let outlines = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return outlines
+    }()
 }
 
 struct PracticeWords: Decodable {

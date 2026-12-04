@@ -637,8 +637,17 @@ struct PracticeView: View {
                     Text(prompt.cue)
                         .font(.system(size: 28, weight: .semibold, design: .monospaced))
                         .foregroundStyle(mint)
+                    if let hint = prompt.hint {
+                        Text(hint)
+                            .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(mint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                            .padding(.horizontal, 8)
+                            .accessibilityLabel("Steno outline \(hint)")
+                    }
                     if let miss = session.run.missedStroke {
-                        Text(session.usesTypedWords ? "Got “\(miss)”. Try the word again." : "You stroked \(miss). Try \(prompt.outline).")
+                        Text(session.usesTypedWords ? "Got “\(miss)”. Try the word again." : "You stroked \(miss).")
                             .foregroundStyle(.orange)
                             .opacity(opacity)
                             .font(.caption)
