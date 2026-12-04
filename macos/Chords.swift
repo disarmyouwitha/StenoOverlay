@@ -99,50 +99,12 @@ struct ChordRecorder {
 }
 
 enum StenoNotation {
-    private static let left = ["#", "S-", "T-", "K-", "P-", "W-", "H-", "R-"]
-    private static let middle = ["A-", "O-", "*", "-E", "-U"]
-    private static let right = ["-F", "-R", "-P", "-B", "-L", "-G", "-T", "-S", "-D", "-Z"]
-
-    private static let digits = [
-        "S-": "1", "T-": "2", "P-": "3", "H-": "4", "A-": "5", "O-": "0",
-        "-F": "6", "-P": "7", "-L": "8", "-T": "9"
-    ]
-
     static func format(_ keys: Set<String>, useNumbers: Bool) -> String {
-        let useDigits = useNumbers && keys.contains("#") && keys.contains { digits[$0] != nil }
-
-        func bank(_ orderedKeys: [String]) -> String {
-            orderedKeys.filter { keys.contains($0) && !(useDigits && $0 == "#") }
-                .map { (useDigits ? digits[$0] : nil) ?? $0.replacingOccurrences(of: "-", with: "") }
-                .joined()
-        }
-
-        let prefix = bank(left)
-        let center = bank(middle)
-        let suffix = bank(right)
-        let separator = center.isEmpty && !suffix.isEmpty ? "-" : center
-        return prefix + separator + suffix
+        Stroke(keys: keys.compactMap(StenoPhysicalKey.init(rawValue:))).notation(useNumbers: useNumbers)
     }
+
     static func parse(_ outline: String) -> StenoStroke? {
-        let order = left + middle + right
-        let hasDigits = outline.contains { $0.isASCII && $0.isNumber }
-        var keys: Set<String> = hasDigits ? ["#"] : []
-        var next = 0
-        for character in outline {
-            if character == "-" {
-                next = max(next, left.count + middle.count)
-                continue
-            }
-            let spelling = String(character)
-            guard let index = order.indices.dropFirst(next).first(where: {
-                order[$0].replacingOccurrences(of: "-", with: "") == spelling
-                    || (hasDigits && digits[order[$0]] == spelling)
-            }) else { return nil }
-            keys.insert(order[index])
-            next = index + 1
-        }
-        guard !keys.isEmpty, format(keys, useNumbers: hasDigits) == outline else { return nil }
-        return StenoStroke(outline: outline, keys: keys)
+        guard let stroke = Stroke(outline) else { return nil }
+        return StenoStroke(outline: outline, keys: Set(stroke.keys.map(\.rawValue)))
     }
-
 }

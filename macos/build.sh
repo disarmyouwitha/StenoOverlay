@@ -13,7 +13,7 @@ mkdir -p "$staged_app/Contents/MacOS"
 
 for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -target "$arch-apple-macosx14.0" \
-        "$source_dir"/*.swift \
+        "$source_dir"/../Sources/StenoCore/*.swift "$source_dir"/*.swift \
         -o "$staging/StenoOverlay-$arch"
 done
 xcrun lipo -create "$staging/StenoOverlay-arm64" "$staging/StenoOverlay-x86_64" \
