@@ -4,6 +4,25 @@ private struct RuntimeFailure: LocalizedError {
     var errorDescription: String?
 }
 
+@MainActor
+private final class TestPracticeSpeech: PracticeSpeech {
+    var spoken: String?
+    private var completion: ((Bool) -> Void)?
+
+    func play(_ text: String, finished: @escaping (Bool) -> Void) {
+        spoken = text
+        completion = finished
+    }
+
+    func finish() {
+        let callback = completion
+        completion = nil
+        callback?(true)
+    }
+
+    func stop() { completion = nil }
+}
+
 @main
 struct OverlayRuntimeTests {
     @MainActor static func main() throws {
@@ -17,6 +36,7 @@ struct OverlayRuntimeTests {
         let open = { try EventStore(path: path) }
         let libraryPath = folder.appendingPathComponent("library.json")
         var uptime = 100.0
+        let speech = TestPracticeSpeech()
 
         let initial = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(initial.drill == .adaptive, "A new student should see Adaptive Practice")
@@ -77,7 +97,7 @@ struct OverlayRuntimeTests {
         next.accept(StenoNotation.parse(adaptiveOutline.notation)!, origin: .keyboardChord)
         try expect(next.run.id == adaptiveID && next.run.completed == 1 && next.run.current?.recommendation?.exercise.id != adaptiveCue,
                    "Adaptive Practice must advance in the same session")
-        let adaptiveRestored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
+        let adaptiveRestored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, speech: speech, monotonicTime: { uptime })
         try expect(adaptiveRestored.run.id == adaptiveID && adaptiveRestored.run.current == next.run.current,
                    "Adaptive next prompt and rationale must survive restart")
         let dictionary = folder.appendingPathComponent("personal.json")
@@ -106,7 +126,35 @@ struct OverlayRuntimeTests {
         let loadedLibrary = try PracticeContent.load(from: libraryPath)
         try expect(loadedLibrary.dictionaries.count == 1 && loadedLibrary.imports.count == 1,
                    "Dictionary and exercise files must reload from local storage")
-        print("Overlay runtime passed: recovery, timing, pause, skip, shortcuts, adaptive advancement, replay, and library imports.")
+        adaptiveRestored.drill = .advancedOutlines
+        let sequenceRound = adaptiveRestored.run.id
+        let sequence = adaptiveRestored.run.current!.definition!.target.outlines[0]
+        try expect(sequence.strokes.count > 1, "The bundled advanced drill must start with a multistroke prompt")
+        for stroke in sequence.strokes {
+            uptime += 1
+            adaptiveRestored.accept(StenoNotation.parse(stroke.notation())!, origin: .ploverHID, device: "Test writer")
+        }
+        let sequenceAnswer = try history.events(student: EventStore.localStudent, session: sequenceRound)
+            .first { $0.kind == .answerSubmitted }
+        try expect(sequenceAnswer?.outline == sequence && sequenceAnswer?.correct == true
+                    && sequenceAnswer?.firstStroke == 1 && sequenceAnswer?.interstroke == Array(repeating: 1, count: sequence.strokes.count - 1),
+                   "A multistroke answer must include the correct outline and timed completed-stroke intervals")
+
+        adaptiveRestored.drill = .dictation
+        let dictationRound = adaptiveRestored.run.id
+        try expect(!adaptiveRestored.submitTypedInput("Early answer."), "An answer before dictation delivery must be ignored")
+        adaptiveRestored.playDictation()
+        uptime += 5
+        speech.finish()
+        uptime += 2
+        try expect(adaptiveRestored.submitTypedInput(speech.spoken!), "The delivered sentence must be accepted")
+        let dictationEvents = try history.events(student: EventStore.localStudent, session: dictationRound)
+        try expect(dictationEvents.first(where: { $0.kind == .deliveryFinished })?.deliveryDuration == 5
+                    && dictationEvents.first(where: { $0.kind == .answerSubmitted })?.elapsed == 2,
+                   "Speech duration must be separate from the student's response interval")
+        try expect(adaptiveRestored.learner.skills["dictation:1"]?.estimate(.recall).count == 1,
+                   "Connected dictation must contribute recall evidence")
+        print("Overlay runtime passed: recovery, timing, pause, skip, shortcuts, adaptive advancement, imports, multistroke, and simulated dictation.")
     }
 
     private static func expect(_ result: @autoclosure () -> Bool, _ message: String) throws {

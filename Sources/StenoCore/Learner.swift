@@ -62,6 +62,11 @@ public struct LearnerParameters: Codable, Equatable, Sendable {
     public var delayedRecallSeconds: TimeInterval = 20 * 60 * 60
 
     public init() {}
+
+    public func comfortableSeconds(for target: PracticeTarget) -> TimeInterval? {
+        guard !target.isConnectedText else { return nil }
+        return target.requiresRecall ? comfortableRecallSeconds : comfortableMotorSeconds
+    }
 }
 
 public struct SkillObservation: Equatable, Sendable {
@@ -71,6 +76,8 @@ public struct SkillObservation: Equatable, Sendable {
     public let date: Date
     public let correct: Bool
     public let assistance: Assistance
+    public let requiresRecall: Bool
+    public let isConnectedText: Bool
     public let elapsed: TimeInterval?
 }
 
@@ -194,31 +201,58 @@ public struct MotorErrors: Equatable, Sendable {
     public private(set) var omissionsByHand: [StenoHand: Int] = [:]
     public private(set) var additionsByHand: [StenoHand: Int] = [:]
     public private(set) var unalignedAnswers = 0
+    public private(set) var omittedStrokes = 0
+    public private(set) var extraStrokes = 0
+    public private(set) var transitions: [StrokeTransition: TransitionEvidence] = [:]
 
     mutating func add(expected: Outline, actual: Outline) {
-        // A missing/extra stroke can shift the whole sequence. Defer positional attribution in that case.
-        guard expected.strokes.count == actual.strokes.count else {
+        if expected.strokes.count == 1 && actual.strokes.count == 1 {
+            add(expected: expected.strokes[0], actual: actual.strokes[0])
+            return
+        }
+        let alignment = StrokeAlignment(expected: expected, actual: actual)
+        guard !alignment.isAmbiguous else {
             unalignedAnswers += 1
             return
         }
-        for (wanted, written) in zip(expected.strokes, actual.strokes) {
-            chordOpportunities[wanted, default: 0] += 1
-            if wanted != written { failedChords[wanted, default: 0] += 1 }
-            let mismatch = StrokeFingerprint(expected: wanted, actual: written)
-            if let substitution = mismatch.substitution { substitutions[substitution, default: 0] += 1 }
-            for key in StenoPhysicalKey.allCases {
-                if wanted.mask & key.bit != 0 {
-                    keys[key, default: KeyErrors()].expected += 1
-                    if mismatch.missing & key.bit != 0 {
-                        keys[key, default: KeyErrors()].missing += 1
-                        omissionsByHand[key.hand, default: 0] += 1
-                    }
-                } else {
-                    keys[key, default: KeyErrors()].absent += 1
-                    if mismatch.extra & key.bit != 0 {
-                        keys[key, default: KeyErrors()].extra += 1
-                        additionsByHand[key.hand, default: 0] += 1
-                    }
+        var previousPair: (expected: Int, actual: Int)?
+        for step in alignment.steps {
+            switch step {
+            case .match(let wanted, let written), .substitute(let wanted, let written):
+                add(expected: expected.strokes[wanted], actual: actual.strokes[written])
+                if let previousPair, previousPair.expected + 1 == wanted, previousPair.actual + 1 == written {
+                    let required = StrokeTransition(from: expected.strokes[previousPair.expected], to: expected.strokes[wanted])
+                    let completed = required.from == actual.strokes[previousPair.actual] && required.to == actual.strokes[written]
+                    transitions[required, default: TransitionEvidence()].observe(correct: completed)
+                }
+                previousPair = (wanted, written)
+            case .delete:
+                omittedStrokes += 1
+                previousPair = nil
+            case .insert:
+                extraStrokes += 1
+                previousPair = nil
+            }
+        }
+    }
+
+    private mutating func add(expected wanted: Stroke, actual written: Stroke) {
+        chordOpportunities[wanted, default: 0] += 1
+        if wanted != written { failedChords[wanted, default: 0] += 1 }
+        let mismatch = StrokeFingerprint(expected: wanted, actual: written)
+        if let substitution = mismatch.substitution { substitutions[substitution, default: 0] += 1 }
+        for key in StenoPhysicalKey.allCases {
+            if wanted.mask & key.bit != 0 {
+                keys[key, default: KeyErrors()].expected += 1
+                if mismatch.missing & key.bit != 0 {
+                    keys[key, default: KeyErrors()].missing += 1
+                    omissionsByHand[key.hand, default: 0] += 1
+                }
+            } else {
+                keys[key, default: KeyErrors()].absent += 1
+                if mismatch.extra & key.bit != 0 {
+                    keys[key, default: KeyErrors()].extra += 1
+                    additionsByHand[key.hand, default: 0] += 1
                 }
             }
         }
@@ -267,7 +301,8 @@ public struct LearnerModel: Equatable, Sendable {
         }
         let elapsed = input.timing == .completedStroke || input.timing == .submissionOnly ? event.elapsed : nil
         let observation = SkillObservation(eventID: event.id, opportunity: firstAttempts, sessionID: event.sessionID, date: event.date,
-                                           correct: correct, assistance: assistance, elapsed: elapsed)
+                                           correct: correct, assistance: assistance, requiresRecall: target.requiresRecall,
+                                           isConnectedText: target.isConnectedText, elapsed: elapsed)
         let precise = target.mode == .exactOutline || target.mode == .preferredOutline
         let rawMotorTask = precise && input.exposesRawStroke && event.outline != nil && target.outlines.first != nil
         if rawMotorTask, let expected = target.outlines.first, let actual = event.outline {
@@ -314,10 +349,11 @@ public struct LearnerModel: Equatable, Sendable {
                 history.previousRecall = observation
             }
         }
-        if (recalls || rawMotorTask && !target.requiresRecall), let elapsed = observation.elapsed, elapsed >= 0 {
-            let limit = recalls ? parameters.comfortableRecallSeconds : parameters.comfortableMotorSeconds
+        if (recalls || rawMotorTask && !target.requiresRecall), let elapsed = observation.elapsed,
+           elapsed >= 0, let limit = parameters.comfortableSeconds(for: target) {
             let timed = SkillObservation(eventID: observation.eventID, opportunity: observation.opportunity, sessionID: observation.sessionID, date: observation.date,
                                          correct: observation.correct && elapsed <= limit, assistance: observation.assistance,
+                                         requiresRecall: observation.requiresRecall, isConnectedText: observation.isConnectedText,
                                          elapsed: elapsed)
             history.dimensions[.automaticity, default: SkillEstimate()].add(timed, window: window)
         }

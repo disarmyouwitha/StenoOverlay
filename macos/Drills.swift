@@ -73,6 +73,10 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
     case rhyme = "Rhyme"
     case trouble = "Trouble words"
     case library = "Practice Library"
+    case advancedOutlines = "Multistroke words"
+    case sentences = "Sentence copying"
+    case dictation = "Local dictation"
+    case programming = "Programming text"
 
     var id: Self { self }
 
@@ -87,6 +91,10 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
         case .rhyme: return "manual.rhyme"
         case .trouble: return "manual.trouble"
         case .library: return "library"
+        case .advancedOutlines: return "manual.multistroke"
+        case .sentences: return "manual.sentences"
+        case .dictation: return "manual.dictation"
+        case .programming: return "manual.programming"
         }
     }
 
@@ -105,6 +113,11 @@ enum PracticeDrill: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .adaptive, .library:
             return []
+        case .advancedOutlines:
+            return AdaptiveCatalog.outlines.filter { ($0.target.outlines.first?.strokes.count ?? 1) > 1 }
+                .prefix(24).map(DrillPrompt.init(exercise:))
+        case .sentences, .dictation, .programming:
+            return AdvancedContent.exercises(for: self).map(DrillPrompt.init(exercise:))
         case .bothHands:
             let left = ["S", "T", "K", "P", "W", "H", "R", "A", "O"]
             let right = ["E", "U", "-F", "-R", "-P", "-B", "-L", "-G", "-T", "-S", "-D", "-Z"]
@@ -173,10 +186,13 @@ struct DrillRun: Codable {
         let stroke: Stroke
         let notation: String
         let input: InputProvenance
+        var sincePrompt: TimeInterval? = nil
+        var activeDuration: TimeInterval? = nil
     }
 
     var id = UUID()
     var pendingStrokes: [CapturedStroke]? = nil
+    var deliveries: Int? = nil
     private(set) var prompts: [DrillPrompt]
     var adaptiveState: AdaptiveState? = nil
     private(set) var completed = 0
@@ -194,6 +210,8 @@ struct DrillRun: Codable {
     init(prompts: [DrillPrompt]) {
         self.prompts = prompts
     }
+
+    var nextAttemptNumber: Int { attemptsOnPrompt + 1 }
 
     var promptIndex: Int { completed + (skipped ?? 0) }
 
@@ -227,6 +245,7 @@ struct DrillRun: Codable {
         attemptsOnPrompt = 0
         revealedAssistance = nil
         pendingStrokes = nil
+        deliveries = nil
     }
 
     mutating func submit(_ answer: String, correct: Bool) -> Attempt? {

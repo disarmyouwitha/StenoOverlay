@@ -10,8 +10,10 @@ struct PracticeProgressView: View {
     private var dueReviews: Int {
         let scheduler = ReviewScheduler()
         let now = Date()
-        return profile.skills.filter { id, history in
-            let comfortable = id.hasPrefix("word:") ? profile.parameters.comfortableRecallSeconds : profile.parameters.comfortableMotorSeconds
+        return profile.skills.values.filter { history in
+            guard let latest = history.latest.last else { return false }
+            let comfortable: TimeInterval? = latest.isConnectedText ? nil : (latest.requiresRecall
+                ? profile.parameters.comfortableRecallSeconds : profile.parameters.comfortableMotorSeconds)
             return scheduler.state(for: history, comfortableSeconds: comfortable)?
                 .isDue(at: now, opportunity: profile.firstAttempts) == true
         }.count
@@ -80,6 +82,10 @@ struct PracticeProgressView: View {
                 ForEach(Array(diagnoses.prefix(6)), id: \.key) { item in
                     metric(item.key.rawValue, "Omitted in \(item.omissions) of \(item.opportunities) relevant strokes")
                 }
+            }
+            let sequence = profile.diagnosticErrors
+            if sequence.omittedStrokes + sequence.extraStrokes > 0 {
+                metric("Recent stroke sequences", "\(sequence.omittedStrokes) omitted · \(sequence.extraStrokes) extra")
             }
             if !profile.skills.isEmpty {
                 Text("Skill confidence grows with repeated observations. Limited evidence can mean a skill is still unknown.")

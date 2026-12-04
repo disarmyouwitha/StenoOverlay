@@ -12,6 +12,10 @@ public enum ExerciseCompletionPolicy: String, Codable, Sendable {
     case correctOrSkip, singleSubmission
 }
 
+public enum ExerciseDelivery: String, Codable, Sendable {
+    case visual, localDictation
+}
+
 public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public let id: String
     public let version: Int
@@ -26,11 +30,13 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public let utility: Double
     public var theoryID: String? = nil
     public var dictionaryRevision: String? = nil
+    public var delivery: ExerciseDelivery? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
                 skills: [SkillDefinition], source: String, selection: ExerciseSelectionPolicy = .adaptivePool,
                 hints: ExerciseHintPolicy = .none, completion: ExerciseCompletionPolicy = .correctOrSkip,
-                difficulty: Int, utility: Double, theoryID: String? = nil, dictionaryRevision: String? = nil) {
+                difficulty: Int, utility: Double, theoryID: String? = nil, dictionaryRevision: String? = nil,
+                delivery: ExerciseDelivery? = nil) {
         self.id = id
         self.version = version
         self.cue = cue
@@ -44,6 +50,7 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
         self.utility = utility
         self.theoryID = theoryID
         self.dictionaryRevision = dictionaryRevision
+        self.delivery = delivery
     }
 }
 
@@ -91,7 +98,7 @@ public struct ReviewScheduler: Sendable {
 
     public init(parameters: AdaptiveParameters = AdaptiveParameters()) { self.parameters = parameters }
 
-    public func state(for history: SkillHistory, comfortableSeconds: TimeInterval) -> ReviewState? {
+    public func state(for history: SkillHistory, comfortableSeconds: TimeInterval?) -> ReviewState? {
         guard let last = history.latest.last else { return nil }
         func soon(_ trigger: ReviewTrigger, _ intervening: Int) -> ReviewState {
             ReviewState(trigger: trigger, due: last.date.addingTimeInterval(parameters.earlyReviewFallbackSeconds),
@@ -102,7 +109,7 @@ public struct ReviewScheduler: Sendable {
             return soon(previouslyRetained ? .regression : .error, parameters.failedIntervening)
         }
         if last.assistance != .none { return soon(.assisted, parameters.assistedIntervening) }
-        if let elapsed = last.elapsed, elapsed > comfortableSeconds {
+        if let elapsed = last.elapsed, let comfortableSeconds, elapsed > comfortableSeconds {
             return soon(.hesitant, parameters.hesitantIntervening)
         }
         if let delayed = history.estimate(.retention).recent.last, delayed.correct, delayed.eventID == last.eventID {
@@ -110,10 +117,12 @@ public struct ReviewScheduler: Sendable {
                                due: last.date.addingTimeInterval(parameters.delayedReviewSeconds), interveningUntil: nil)
         }
         let consecutive = history.latest.reversed().prefix {
-            $0.correct && $0.assistance == .none && ($0.elapsed.map { $0 <= comfortableSeconds } ?? true)
+            guard $0.correct, $0.assistance == .none else { return false }
+            guard let elapsed = $0.elapsed, let comfortableSeconds else { return true }
+            return elapsed <= comfortableSeconds
         }.count
         let wait = consecutive >= 2 ? parameters.comfortableRepeatedSeconds : parameters.comfortableFirstSeconds
-        return ReviewState(trigger: last.elapsed == nil ? .unmeasured : .comfortable,
+        return ReviewState(trigger: last.elapsed == nil || comfortableSeconds == nil ? .unmeasured : .comfortable,
                            due: last.date.addingTimeInterval(wait), interveningUntil: nil)
     }
 }
@@ -144,12 +153,15 @@ public struct AdaptiveState: Codable, Sendable {
         let comfortable: Bool?
     }
 
-    public init(seed: UInt64) { self.seed = seed }
+    public init(seed: UInt64, initialDifficulty: Int = 1) {
+        self.seed = seed
+        difficulty = max(1, initialDifficulty)
+    }
 
     public mutating func observe(correct: Bool, assistance: Assistance, elapsed: TimeInterval?,
-                                 comfortableSeconds: TimeInterval, parameters: AdaptiveParameters) {
+                                 comfortableSeconds: TimeInterval?, parameters: AdaptiveParameters) {
         sample.append(Response(correct: correct, assisted: assistance != .none,
-                               comfortable: elapsed.map { $0 <= comfortableSeconds }))
+                               comfortable: elapsed.flatMap { elapsed in comfortableSeconds.map { elapsed <= $0 } }))
         guard sample.count >= max(1, parameters.difficultyWindow) else { return }
         let independent = sample.filter { !$0.assisted }
         let accuracy = Double(independent.filter(\.correct).count) / Double(max(1, independent.count))
@@ -198,6 +210,19 @@ public struct AdaptiveTrainer: Sendable {
     public let parameters: AdaptiveParameters
 
     public init(parameters: AdaptiveParameters = AdaptiveParameters()) { self.parameters = parameters }
+
+    public func startingDifficulty(from exercises: [ExerciseDefinition], learner: LearnerModel) -> Int {
+        let history = exercises.filter { $0.difficulty >= 2 }.compactMap { exercise -> Int? in
+            guard let skill = exercise.skills.first, let observations = learner.skills[skill.id] else { return nil }
+            let dimension: LearningDimension = exercise.target.requiresRecall ? .recall : .motor
+            let estimate = observations.estimate(dimension)
+            return estimate.standing(learner.parameters) == .strong ? exercise.difficulty : nil
+        }
+        if history.filter({ $0 >= 4 }).count >= 2 { return 4 }
+        if history.filter({ $0 >= 3 }).count >= 2 { return 3 }
+        if history.filter({ $0 >= 2 }).count >= 3 { return 2 }
+        return 1
+    }
 
     public func recommend(from exercises: [ExerciseDefinition], learner: LearnerModel, at date: Date,
                           state: inout AdaptiveState) -> AdaptiveRecommendation? {
@@ -259,14 +284,14 @@ public struct AdaptiveTrainer: Sendable {
         let recall = history.estimate(.recall)
         let estimate = exercise.target.requiresRecall && recall.count > 0 ? recall : (motor.count > 0 ? motor : recognition)
         let settings = learner.parameters
-        let comfortable = exercise.target.requiresRecall ? settings.comfortableRecallSeconds : settings.comfortableMotorSeconds
+        let comfortable = settings.comfortableSeconds(for: exercise.target)
         let review = reviews.state(for: history, comfortableSeconds: comfortable)
         let due = review?.isDue(at: date, opportunity: learner.firstAttempts) ?? false
         let novel = history.firstTryCount == 0
         let isWeak = estimate.standing(settings) == .weak
         let weakness = isWeak ? max(0, 1 - (estimate.accuracy(settings) ?? 1)) : 0
         let diagnosis = skill.flatMap { diagnostics[$0.id] }
-        let slow = (estimate.medianLatency ?? 0) > comfortable && estimate.count >= settings.minimumEvidence
+        let slow = comfortable.map { (estimate.medianLatency ?? 0) > $0 } == true && estimate.count >= settings.minimumEvidence
         let distance = abs(Double(exercise.difficulty) - Double(difficulty))
         let diagnosticScore = diagnosis.map { min(1, 0.5 + $0.priority) } ?? (slow ? 0.35 : 0)
         let prerequisiteMotor = (skill?.prerequisites ?? []).compactMap { learner.skills[$0]?.estimate(.motor) }

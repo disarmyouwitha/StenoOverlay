@@ -93,6 +93,6 @@ final class LearnerTests: XCTestCase {
         try store.replay(student: "student") { replay.observe($0) }
         XCTAssertEqual(direct, replay)
         XCTAssertEqual(replay.motorErrors.substitutions, [KeySubstitution(expected: .rightT, performed: .rightS): 1])
-        XCTAssertEqual(replay.motorErrors.unalignedAnswers, 1)
+        XCTAssertEqual(replay.motorErrors.omittedStrokes, 1)
     }
 }

@@ -17,7 +17,8 @@ public struct PracticeMetrics: Equatable, Sendable {
         if event.kind == .promptSkipped { skippedPrompts += 1 }
         guard event.kind == .answerSubmitted, let correct = event.correct else { return }
         if let provenance = event.input, provenance.exposesRawStroke, provenance.timing == .completedStroke,
-           let count = event.outline?.strokes.count, let duration = event.activeDuration,
+           let count = event.outline?.strokes.count,
+           let duration = event.directlyMeasuredStrokeSeconds ?? event.activeDuration,
            duration.isFinite, duration > 0 {
             measuredStrokes += count
             measuredStrokeSeconds += duration
@@ -27,7 +28,7 @@ public struct PracticeMetrics: Equatable, Sendable {
         if correct { independentSuccesses += 1 }
         recentIndependent.append(correct)
         if recentIndependent.count > 40 { recentIndependent.removeFirst() }
-        if correct, event.target?.requiresRecall == true,
+        if correct, event.target?.requiresRecall == true, event.target?.isConnectedText == false,
            event.input?.timing == .completedStroke || event.input?.timing == .submissionOnly,
            let elapsed = event.elapsed, elapsed.isFinite, elapsed >= 0 {
             recentRecallSeconds.append(elapsed)

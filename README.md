@@ -72,3 +72,9 @@ Open **Steno → Practice Library…** to import Plover JSON dictionaries or cus
 ```
 
 Supported validation values are `exactOutline`, `alternativeOutlines`, `translatedText`, `preferredOutline`, and `freeWriting`. Omit `validation` for translated text.
+
+### Advanced drills
+
+Choose **Multistroke words**, **Sentence copying**, **Local dictation**, or **Programming text** in the drill picker. These are available immediately. Adaptive Practice can introduce connected writing and multistroke material as the learner advances. Use **Undo stroke** to correct a partial outline or **Check outline** to submit it early.
+
+In **Local dictation**, choose **Play dictation**, then write the sentence and choose **Check**. Audio plays through the macOS speech synthesizer. Replaying a prompt is recorded as assistance. Your response timing begins after playback.

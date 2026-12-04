@@ -40,14 +40,20 @@ public struct PracticeTarget: Codable, Equatable, Sendable {
     public var text: String?
     public var outlines: [Outline]
     public var recallCue: String? = nil
+    public var caseSensitive: Bool? = nil
 
     public var requiresRecall: Bool { text != nil || recallCue != nil }
+    public var isConnectedText: Bool {
+        caseSensitive == true || (text?.split(whereSeparator: \.isWhitespace).count ?? 0) > 1
+    }
 
-    public init(mode: ValidationMode, text: String? = nil, outlines: [Outline] = [], recallCue: String? = nil) {
+    public init(mode: ValidationMode, text: String? = nil, outlines: [Outline] = [], recallCue: String? = nil,
+                caseSensitive: Bool? = nil) {
         self.mode = mode
         self.text = text
         self.outlines = outlines
         self.recallCue = recallCue
+        self.caseSensitive = caseSensitive
     }
 
     public func accepts(outline: Outline?, text answer: String?) -> Bool {
@@ -56,19 +62,21 @@ public struct PracticeTarget: Codable, Equatable, Sendable {
         case .alternativeOutlines: return outline.map(outlines.contains) ?? false
         case .translatedText:
             guard let text, let answer else { return false }
-            return Self.normalizedText(answer) == Self.normalizedText(text)
-        case .freeWriting: return outline != nil || answer.map { !Self.normalizedText($0).isEmpty } == true
+            return normalizedText(answer) == normalizedText(text)
+        case .freeWriting: return outline != nil || answer.map { !normalizedText($0).isEmpty } == true
         }
     }
 
-    private static func normalizedText(_ value: String) -> String {
-        value.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    private func normalizedText(_ value: String) -> String {
+        let spaced = value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return caseSensitive == true ? spaced : spaced.lowercased()
     }
 }
 
 public enum PracticeEventKind: String, Codable, Sendable {
     case sessionStarted, promptPresented, strokeReceived, answerSubmitted, hintRevealed
     case promptSkipped, sessionPaused, sessionResumed, promptCompleted, sessionCompleted, sessionAbandoned
+    case strokeRemoved, deliveryStarted, deliveryFinished, deliveryCancelled
 }
 
 public struct PracticeEvent: Codable, Equatable, Sendable {
@@ -93,6 +101,8 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var activeDuration: TimeInterval? = nil
     public var firstStroke: TimeInterval? = nil
     public var interstroke: [TimeInterval]? = nil
+    public var directlyMeasuredStrokeSeconds: TimeInterval? = nil
+    public var deliveryDuration: TimeInterval? = nil
     public var input: InputProvenance? = nil
     public var theory: String? = nil
     public var inputSystem: String? = nil
