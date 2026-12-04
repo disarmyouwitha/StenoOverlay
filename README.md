@@ -26,6 +26,11 @@ For direct QWERTY practice, select **Keyboard** and click the panel. Hold **W** 
 
 Run `./macos/build.sh` from the project directory to rebuild the app with Xcode command-line tools.
 
+On a fresh profile the overlay opens in **Drill → Adaptive Practice**. Click the overlay to practice, and use **Pause**, **Resume**, **Skip**, or **Hint** when available. Switching focus pauses timing automatically. The open session returns when you relaunch. To use a navigation stroke in a lesson, turn off **Steno shortcuts** in the drill settings menu.
+
+Open **Steno → Practice Progress…** to see your next recommended exercise, evidence confidence, first-try accuracy and active practice. History is stored locally in `~/Library/Application Support/StenoOverlay/practice.sqlite3`. Run `swift test` for the learning core and `./macos/test-runtime.sh` for automated overlay runtime checks.
+
+
 - [Bundled word and pronunciation data](macos/Resources/ATTRIBUTION.txt)
 - [Steno Jig drill reference](https://joshuagrams.github.io/steno-jig/form.html)
 - [Plover logging settings](https://plover.readthedocs.io/en/latest/api/config.html#logging)

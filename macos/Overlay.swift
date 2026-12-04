@@ -29,18 +29,21 @@ final class PracticeSession: ObservableObject {
             resumeDrillTiming()
         }
     }
-    @Published var source = StrokeSource(rawValue: UserDefaults.standard.string(forKey: "strokeInputSource") ?? "") ?? .automatic {
+    @Published var source = StrokeSource.automatic {
         didSet {
             guard source != oldValue else { return }
             pauseDrillTiming()
-            UserDefaults.standard.set(source.rawValue, forKey: "strokeInputSource")
+            defaults.set(source.rawValue, forKey: "strokeInputSource")
             receivedTypedOutline = false
             resetChord()
             resumeDrillTiming()
         }
     }
-    @Published var logOverride = UserDefaults.standard.url(forKey: "ploverStrokeLog") {
-        didSet { UserDefaults.standard.set(logOverride, forKey: "ploverStrokeLog") }
+    @Published var logOverride: URL? {
+        didSet { defaults.set(logOverride, forKey: "ploverStrokeLog") }
+    }
+    @Published var shortcutsEnabled = true {
+        didSet { defaults.set(shortcutsEnabled, forKey: "practiceShortcutsEnabled") }
     }
     @Published private(set) var ploverSettings = PloverSettings.read()
     @Published private(set) var configuringPlover = false
@@ -62,22 +65,26 @@ final class PracticeSession: ObservableObject {
             if drill != oldValue { restart(ending: oldValue) }
         }
     }
-    @Published var wordLimit = UserDefaults.standard.object(forKey: "drillWordLimit") as? Int ?? 300 {
+    @Published var wordLimit = 300 {
         didSet {
-            UserDefaults.standard.set(wordLimit, forKey: "drillWordLimit")
+            defaults.set(wordLimit, forKey: "drillWordLimit")
             restart()
         }
     }
-    @Published var roundSize = UserDefaults.standard.object(forKey: "drillRoundSize") as? Int ?? 20 {
+    @Published var roundSize = 20 {
         didSet {
-            UserDefaults.standard.set(roundSize, forKey: "drillRoundSize")
+            defaults.set(roundSize, forKey: "drillRoundSize")
             restart()
         }
     }
-    @Published private(set) var progress = PracticeProgress.load()
+    @Published private(set) var progress = PracticeProgress()
     @Published private(set) var run = DrillRun(prompts: [])
     @Published private(set) var historyError: String?
     @Published private(set) var learner = LearnerModel()
+    @Published private(set) var isPracticePaused = false
+    private let defaults: UserDefaults
+    private let openHistory: () throws -> EventStore
+    private let monotonicTime: () -> TimeInterval
     private var history: EventStore?
     private var hasStartedRun = false
     private var timingActive = false
@@ -86,7 +93,18 @@ final class PracticeSession: ObservableObject {
     private let trainer = AdaptiveTrainer()
     private var pendingWrites: [(events: [PracticeEvent], checkpoint: Data?)] = []
 
-    init() {
+    init(defaults: UserDefaults = .standard,
+         openHistory: @escaping () throws -> EventStore = EventStore.openPracticeHistory,
+         monotonicTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.defaults = defaults
+        self.openHistory = openHistory
+        self.monotonicTime = monotonicTime
+        source = StrokeSource(rawValue: defaults.string(forKey: "strokeInputSource") ?? "") ?? .automatic
+        logOverride = defaults.url(forKey: "ploverStrokeLog")
+        wordLimit = defaults.object(forKey: "drillWordLimit") as? Int ?? 300
+        roundSize = defaults.object(forKey: "drillRoundSize") as? Int ?? 20
+        shortcutsEnabled = defaults.object(forKey: "practiceShortcutsEnabled") as? Bool ?? true
+        progress = PracticeProgress.load(defaults: defaults)
         do {
             let store = try loadHistory()
             if let data = try store.checkpoint(student: EventStore.localStudent) {
@@ -96,6 +114,7 @@ final class PracticeSession: ObservableObject {
                 mode = .drill
                 hasStartedRun = true
                 recovering = true
+                isPracticePaused = saved.manuallyPaused ?? false
             }
         } catch {
             historyError = "Practice history: " + error.localizedDescription
@@ -116,6 +135,7 @@ final class PracticeSession: ObservableObject {
     private var lastRelease: TimeInterval = 0
     private static let releaseGap: TimeInterval = 0.03
 
+    var canPractice: Bool { capturing && !isPracticePaused }
     var usesTypedWords: Bool { mode == .drill && drill.usesTranslatedInput }
     var usesTypedOutlines: Bool { mode != .text && !usesTypedWords && source == .typedOutlines }
 
@@ -137,7 +157,7 @@ final class PracticeSession: ObservableObject {
     }
 
     var writerOptions: WriterHIDFeed.Options? {
-        guard mode != .text, capturing else { return nil }
+        guard mode != .text, capturing, mode != .drill || !isPracticePaused else { return nil }
         let hid = source == .automatic || source == .ploverHID
         let javelin = source == .automatic || source == .javelin
         guard hid || javelin else { return nil }
@@ -204,19 +224,20 @@ final class PracticeSession: ObservableObject {
         }
     }
 
-    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var uptime: TimeInterval { monotonicTime() }
 
     func restart() { restart(ending: drill) }
 
     private func restart(ending previousDrill: PracticeDrill) {
         if hasStartedRun {
-            let events = [evidence(.sessionCompleted, exercise: previousDrill)]
+            let events = [evidence(.sessionAbandoned, exercise: previousDrill)]
             hasStartedRun = false
             persist(events)
         }
         run = makeRun()
         roundVersion += 1
         timingActive = false
+        recovering = false
         resetChord()
         resumeDrillTiming()
     }
@@ -224,11 +245,80 @@ final class PracticeSession: ObservableObject {
     private func makeRun() -> DrillRun {
         var newRun = DrillRun(prompts: drill.prompts(wordLimit: wordLimit, roundSize: roundSize, progress: progress))
         if drill == .adaptive {
-            var state = AdaptiveState(seed: UInt64.random(in: .min ... .max))
-            let next = trainer.recommend(from: AdaptiveCatalog.exercises, learner: learner, at: Date(), state: &state)
-            newRun.replaceAdaptivePrompt(next.map(DrillPrompt.init(recommendation:)), state: state)
+            let selection = initialAdaptiveSelection()
+            newRun.replaceAdaptivePrompt(selection.recommendation.map(DrillPrompt.init(recommendation:)), state: selection.state)
         }
         return newRun
+    }
+
+    private func initialAdaptiveSelection() -> (recommendation: AdaptiveRecommendation?, state: AdaptiveState) {
+        var state = AdaptiveState(seed: UInt64(learner.firstAttempts) &+ 0xd1b54a32d192ed03)
+        let recommendation = trainer.recommend(from: AdaptiveCatalog.exercises, learner: learner, at: Date(), state: &state)
+        return (recommendation, state)
+    }
+
+    var recommendedPractice: AdaptiveRecommendation? {
+        if drill == .adaptive, let current = run.current?.recommendation { return current }
+        return initialAdaptiveSelection().recommendation
+    }
+
+    func openRecommendedPractice() {
+        if drill != .adaptive { drill = .adaptive }
+        mode = .drill
+        if isPracticePaused { togglePracticePause() }
+    }
+
+    func togglePracticePause() {
+        guard mode == .drill, run.current != nil else { return }
+        isPracticePaused.toggle()
+        if isPracticePaused {
+            if timingActive {
+                pauseDrillTiming()
+            } else if hasStartedRun {
+                persist([evidence(.sessionPaused, prompt: run.current)])
+            }
+            resetChord()
+            stopWriters()
+        } else {
+            resumeDrillTiming()
+        }
+    }
+
+    var hasOptionalHint: Bool {
+        guard let exercise = run.current?.recommendation?.exercise, exercise.hints != .none else { return false }
+        return exercise.target.text != nil && !exercise.target.outlines.isEmpty
+    }
+
+    var visibleHint: String? {
+        guard let prompt = run.current else { return nil }
+        if let hint = prompt.hint { return hint }
+        guard let outline = prompt.recommendation?.exercise.target.outlines.first else { return nil }
+        switch run.assistance {
+        case .none: return nil
+        case .partial:
+            if outline.strokes.count > 1 { return outline.strokes.first!.notation() + "/…" }
+            guard let key = outline.strokes.first?.keys.first else { return nil }
+            return Stroke(keys: [key]).notation() + "…"
+        case .full: return outline.notation
+        }
+    }
+
+    func revealPracticeHint() {
+        guard canPractice, timingActive, hasOptionalHint, run.assistance != .full else { return }
+        run.reveal(.full)
+        var reveal = evidence(.hintRevealed, prompt: run.current)
+        reveal.activeDuration = clock.interact(at: uptime)
+        persist([reveal])
+    }
+
+    func skipPracticePrompt() {
+        guard canPractice, timingActive, let prompt = run.current else { return }
+        var skipped = evidence(.promptSkipped, prompt: prompt)
+        skipped.activeDuration = clock.interact(at: uptime)
+        run.skip()
+        chooseAdaptivePrompt(after: nil)
+        persist([skipped] + followingPromptEvents())
+        resetChord()
     }
 
     func accept(_ stroke: StenoStroke, origin: InputOrigin, device: String? = nil) {
@@ -238,7 +328,7 @@ final class PracticeSession: ObservableObject {
         let quality: TimingQuality = origin == .keyboardChord || origin == .ploverHID ? .completedStroke : .unavailable
         let input = InputProvenance(origin: origin, timing: quality, deviceProfile: device)
         if usesTypedWords {
-            if capturing, timingActive, run.current != nil {
+            if canPractice, timingActive, run.current != nil {
                 persist([strokeEvidence(stroke.outline, outline: outline, input: input)])
             }
             return
@@ -251,7 +341,7 @@ final class PracticeSession: ObservableObject {
     }
 
     private func handleDrillShortcut(_ outline: String) -> Bool {
-        guard capturing, mode == .drill, let shortcut = DrillShortcut(rawValue: outline) else { return false }
+        guard canPractice, shortcutsEnabled, mode == .drill, let shortcut = DrillShortcut(rawValue: outline) else { return false }
         switch shortcut {
         case .restart: restart()
         case .previous: drill = drill.adjacent(by: -1)
@@ -261,7 +351,7 @@ final class PracticeSession: ObservableObject {
     }
 
     func resumeDrillTiming() {
-        guard capturing, mode == .drill, run.current != nil, !timingActive else { return }
+        guard canPractice, mode == .drill, run.current != nil, !timingActive else { return }
         timingActive = true
         if hasStartedRun {
             clock.resume(at: uptime, recovering: recovering)
@@ -298,11 +388,11 @@ final class PracticeSession: ObservableObject {
         event.exerciseVersion = definition?.version ?? 1
         event.theory = ploverSettings.system
         if let prompt {
-            event.promptID = String(index ?? run.completed)
+            event.promptID = String(index ?? run.promptIndex)
             event.cue = prompt.cue
             event.target = prompt.evidenceTarget(translated: drill.usesTranslatedInput)
             event.skillIDs = prompt.evidenceSkills
-            event.assistance = prompt.hint == nil ? Assistance.none : .full
+            event.assistance = run.assistance
         }
         return event
     }
@@ -316,7 +406,7 @@ final class PracticeSession: ObservableObject {
     }
 
     private func loadHistory() throws -> EventStore {
-        let store = try EventStore.openPracticeHistory()
+        let store = try openHistory()
         var rebuilt = LearnerModel()
         try store.replay(student: EventStore.localStudent) { rebuilt.observe($0) }
         learner = rebuilt
@@ -326,16 +416,18 @@ final class PracticeSession: ObservableObject {
 
     private func persist(_ events: [PracticeEvent]) {
         do {
-            let checkpoint = hasStartedRun ? try JSONEncoder().encode(PracticeCheckpoint(drill: drill, run: run)) : nil
+            let checkpoint = hasStartedRun ? try JSONEncoder().encode(PracticeCheckpoint(drill: drill, run: run, manuallyPaused: isPracticePaused)) : nil
             pendingWrites.append((events, checkpoint))
             let store = try history ?? loadHistory()
             while let write = pendingWrites.first {
                 try store.append(write.events, checkpoint: write.checkpoint)
                 pendingWrites.removeFirst()
-                let attempts = write.events.filter { $0.kind == .answerSubmitted }
-                if !attempts.isEmpty {
+                let observations = write.events.filter {
+                    $0.kind == .answerSubmitted || $0.kind == .promptSkipped || $0.activeDuration != nil
+                }
+                if !observations.isEmpty {
                     var updated = learner
-                    for attempt in attempts { updated.observe(attempt) }
+                    for observation in observations { updated.observe(observation) }
                     learner = updated
                 }
             }
@@ -348,11 +440,14 @@ final class PracticeSession: ObservableObject {
     @discardableResult private func submitPracticeAnswer(
         _ answer: String, outline: Outline? = nil, input: InputProvenance, submittedText: String? = nil
     ) -> Bool {
-        guard capturing, mode == .drill, timingActive, let prompt = run.current else { return false }
+        guard canPractice, mode == .drill, timingActive, let prompt = run.current else { return false }
         let target = prompt.evidenceTarget(translated: usesTypedWords)
         let correct = target.mode == .exactOutline && target.outlines.isEmpty
             ? answer == prompt.outline : target.accepts(outline: outline, text: usesTypedWords ? answer : nil)
-        let elapsed = input.timing == .unavailable ? nil : clock.elapsed(at: uptime)
+        let now = uptime
+        let duration = clock.interact(at: now)
+        let elapsed = input.timing == .unavailable ? nil : clock.elapsed(at: now)
+        let index = run.promptIndex
         var events: [PracticeEvent] = []
         if outline != nil { events.append(strokeEvidence(answer, outline: outline, input: input)) }
         var submitted = evidence(.answerSubmitted, prompt: prompt)
@@ -364,6 +459,7 @@ final class PracticeSession: ObservableObject {
         submitted.attemptNumber = attempt.number
         submitted.correct = correct
         submitted.elapsed = elapsed
+        submitted.activeDuration = duration
         submitted.input = provenance
         submitted.outline = outline
         submitted.submittedNotation = outline == nil ? nil : answer
@@ -371,34 +467,21 @@ final class PracticeSession: ObservableObject {
         if provenance.timing == .completedStroke, attempt.firstTry { submitted.firstStroke = elapsed }
         events.append(submitted)
 
-        if var state = run.adaptiveState {
-            if attempt.firstTry {
-                let comfortable = target.text == nil ? learner.parameters.comfortableMotorSeconds : learner.parameters.comfortableRecallSeconds
-                state.observe(correct: correct, assistance: submitted.assistance ?? .none, elapsed: elapsed,
-                              comfortableSeconds: comfortable, parameters: trainer.parameters)
-            }
-            if correct {
-                var projected = learner
-                for write in pendingWrites {
-                    for event in write.events where event.kind == .answerSubmitted { projected.observe(event) }
-                }
-                projected.observe(submitted)
-                let next = trainer.recommend(from: AdaptiveCatalog.exercises, learner: projected, at: submitted.date, state: &state)
-                run.replaceAdaptivePrompt(next.map(DrillPrompt.init(recommendation:)), state: state)
-            } else {
-                run.adaptiveState = state
-            }
+        if attempt.firstTry, var state = run.adaptiveState {
+            let comfortable = target.text == nil ? learner.parameters.comfortableMotorSeconds : learner.parameters.comfortableRecallSeconds
+            state.observe(correct: correct, assistance: submitted.assistance ?? .none, elapsed: elapsed,
+                          comfortableSeconds: comfortable, parameters: trainer.parameters)
+            run.adaptiveState = state
         }
         if attempt.correct {
-            events.append(evidence(.promptCompleted, prompt: prompt, index: run.completed - 1))
-            if run.current != nil {
-                clock.present(at: uptime, active: true)
-                events += presentationEvents()
-            } else {
-                hasStartedRun = false
-                timingActive = false
-                events.append(evidence(.sessionCompleted))
-            }
+            var completed = evidence(.promptCompleted, prompt: prompt, index: index)
+            completed.assistance = submitted.assistance
+            chooseAdaptivePrompt(after: submitted)
+            events.append(completed)
+            events += followingPromptEvents()
+        } else if hasOptionalHint, run.assistance == .none {
+            run.reveal(.partial)
+            events.append(evidence(.hintRevealed, prompt: prompt))
         }
         persist(events)
         if let word = attempt.prompt.word {
@@ -408,12 +491,33 @@ final class PracticeSession: ObservableObject {
             progress.finish(PracticeRound(date: Date(), template: drill.rawValue, completed: run.completed,
                                           firstTry: run.firstTry, attempts: run.attempts))
         }
-        if attempt.prompt.word != nil || run.current == nil { progress.save() }
+        if attempt.prompt.word != nil || run.current == nil { progress.save(defaults: defaults) }
         return correct
     }
 
+    private func chooseAdaptivePrompt(after latest: PracticeEvent?) {
+        guard var state = run.adaptiveState else { return }
+        var projected = learner
+        for write in pendingWrites {
+            for event in write.events where event.kind == .answerSubmitted { projected.observe(event) }
+        }
+        if let latest { projected.observe(latest) }
+        let next = trainer.recommend(from: AdaptiveCatalog.exercises, learner: projected, at: latest?.date ?? Date(), state: &state)
+        run.replaceAdaptivePrompt(next.map(DrillPrompt.init(recommendation:)), state: state)
+    }
+
+    private func followingPromptEvents() -> [PracticeEvent] {
+        if run.current != nil {
+            clock.present(at: uptime, active: canPractice)
+            return presentationEvents()
+        }
+        hasStartedRun = false
+        timingActive = false
+        return [evidence(.sessionCompleted)]
+    }
+
     @discardableResult func submitTypedInput(_ text: String) -> Bool {
-        guard usesTypedWords, capturing, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
+        guard usesTypedWords, canPractice, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
         if handleDrillShortcut(token.uppercased()) { return true }
         let answer = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
         return !answer.isEmpty && submitPracticeAnswer(answer, input: .init(origin: .translatedText, timing: .submissionOnly),
@@ -501,7 +605,7 @@ final class PracticeSession: ObservableObject {
     }
 
     func handleChordEvent(_ event: NSEvent) -> Bool {
-        guard mode != .text, !usesTypedWords,
+        guard mode != .text, !usesTypedWords, mode != .drill || !isPracticePaused,
               event.type == .keyDown || event.type == .keyUp else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
             resetChord()
@@ -584,7 +688,8 @@ struct PracticeView: View {
     private let mint = Color(red: 0.61, green: 0.92, blue: 0.76)
 
     private var activeLogURL: URL? {
-        session.mode != .text && session.usesPloverLog && session.hasPloverLog && session.capturing ? session.logURL : nil
+        session.mode != .text && session.usesPloverLog && session.hasPloverLog && session.capturing
+            && (session.mode != .drill || !session.isPracticePaused) ? session.logURL : nil
     }
 
     var body: some View {
@@ -610,6 +715,7 @@ struct PracticeView: View {
             resetAnswer()
         }
         .onChange(of: session.roundVersion) { _, _ in resetAnswer() }
+        .onChange(of: session.canPractice) { _, _ in resetAnswer() }
         .onChange(of: session.source) { _, _ in resetAnswer() }
         .task(id: draft) {
             let snapshot = draft
@@ -851,11 +957,15 @@ struct PracticeView: View {
                 Text(error).font(.caption).foregroundStyle(.orange).lineLimit(2)
             }
             VStack(spacing: 4) {
-                if let prompt = session.run.current {
+                if session.run.current != nil && !session.canPractice {
+                    Text(session.isPracticePaused ? "Practice paused" : "Click the panel to practice")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                } else if let prompt = session.run.current {
                     Text(prompt.cue)
                         .font(.system(size: 28, weight: .semibold, design: .monospaced))
                         .foregroundStyle(mint)
-                    if let hint = prompt.hint {
+                    if let hint = session.visibleHint {
                         Text(hint)
                             .font(.system(size: 16, weight: .semibold, design: .monospaced))
                             .foregroundStyle(mint)
@@ -900,9 +1010,9 @@ struct PracticeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black.opacity(0.32 * opacity), in: RoundedRectangle(cornerRadius: 8))
 
-            if session.usesTypedWords && session.run.current != nil {
+            if session.canPractice && session.usesTypedWords && session.run.current != nil {
                 answerField.opacity(opacity)
-            } else if session.run.current != nil {
+            } else if session.canPractice && session.run.current != nil {
                 inputFeedback
             }
         }
@@ -926,6 +1036,21 @@ struct PracticeView: View {
                 .fixedSize()
             }
             Spacer(minLength: 0)
+            if session.run.current != nil {
+                if session.hasOptionalHint && session.run.assistance != .full {
+                    Button("Hint", action: session.revealPracticeHint).disabled(!session.canPractice)
+                }
+                Button("Skip", action: session.skipPracticePrompt).disabled(!session.canPractice)
+                Button(session.isPracticePaused ? "Resume" : "Pause", action: session.togglePracticePause)
+            }
+            Menu {
+                Toggle("Steno shortcuts", isOn: $session.shortcutsEnabled)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Practice settings")
         }
         .controlSize(.small)
     }
@@ -949,11 +1074,11 @@ struct PracticeView: View {
     private func resetAnswer() {
         draft = ""
         evaluatedDraft = ""
-        enteringAnswer = session.usesTypedWords
+        enteringAnswer = session.canPractice && session.usesTypedWords
     }
 
     private func submitDraft() {
-        guard session.usesTypedWords, draft != evaluatedDraft,
+        guard session.canPractice, session.usesTypedWords, draft != evaluatedDraft,
               draft.contains(where: { !$0.isWhitespace }) else { return }
         evaluatedDraft = draft
         if session.submitTypedInput(draft) { resetAnswer() }

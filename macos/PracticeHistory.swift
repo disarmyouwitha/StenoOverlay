@@ -3,6 +3,7 @@ import Foundation
 struct PracticeCheckpoint: Codable {
     let drill: PracticeDrill
     let run: DrillRun
+    var manuallyPaused: Bool? = nil
 }
 
 extension DrillPrompt {

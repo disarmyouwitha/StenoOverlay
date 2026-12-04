@@ -163,6 +163,8 @@ struct DrillRun: Codable {
     private(set) var attempts = 0
     private(set) var firstTry = 0
     private(set) var missedStroke: String?
+    private var skipped: Int? = nil
+    private(set) var revealedAssistance: Assistance? = nil
     private var attemptsOnPrompt = 0
 
     init(_ drill: PracticeDrill) {
@@ -173,14 +175,37 @@ struct DrillRun: Codable {
         self.prompts = prompts
     }
 
+    var promptIndex: Int { completed + (skipped ?? 0) }
+
     var current: DrillPrompt? {
         if adaptiveState != nil { return prompts.first }
-        return prompts.indices.contains(completed) ? prompts[completed] : nil
+        return prompts.indices.contains(promptIndex) ? prompts[promptIndex] : nil
     }
 
     mutating func replaceAdaptivePrompt(_ prompt: DrillPrompt?, state: AdaptiveState) {
         adaptiveState = state
         prompts = prompt.map { [$0] } ?? []
+    }
+
+    var assistance: Assistance {
+        if current?.hint != nil { return .full }
+        return revealedAssistance ?? .none
+    }
+
+    mutating func reveal(_ level: Assistance) {
+        revealedAssistance = level
+    }
+
+    mutating func skip() {
+        guard current != nil else { return }
+        skipped = (skipped ?? 0) + 1
+        clearAttempt()
+    }
+
+    private mutating func clearAttempt() {
+        missedStroke = nil
+        attemptsOnPrompt = 0
+        revealedAssistance = nil
     }
 
     mutating func submit(_ answer: String, correct: Bool) -> Attempt? {
@@ -191,8 +216,7 @@ struct DrillRun: Codable {
         if correct {
             completed += 1
             if attempt.firstTry { firstTry += 1 }
-            missedStroke = nil
-            attemptsOnPrompt = 0
+            clearAttempt()
         } else {
             missedStroke = answer
         }

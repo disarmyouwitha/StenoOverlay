@@ -238,6 +238,7 @@ public struct LearnerModel: Equatable, Sendable {
     public private(set) var motorErrors = MotorErrors()
     public private(set) var contextErrors: [String: MotorErrors] = [:]
     public private(set) var deviceErrors: [String: MotorErrors] = [:]
+    public private(set) var metrics = PracticeMetrics()
     public private(set) var firstAttempts = 0
     public private(set) var firstTrySuccesses = 0
     private var recentMotor: [(expected: Outline, actual: Outline)] = []
@@ -249,13 +250,14 @@ public struct LearnerModel: Equatable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.parameters == rhs.parameters && lhs.skills == rhs.skills && lhs.motorErrors == rhs.motorErrors
             && lhs.contextErrors == rhs.contextErrors && lhs.deviceErrors == rhs.deviceErrors
-            && lhs.firstAttempts == rhs.firstAttempts
+            && lhs.metrics == rhs.metrics && lhs.firstAttempts == rhs.firstAttempts
             && lhs.firstTrySuccesses == rhs.firstTrySuccesses
             && lhs.recentMotor.elementsEqual(rhs.recentMotor) { $0.expected == $1.expected && $0.actual == $1.actual }
     }
 
     /// Consume in event-store replay order. The store deduplicates by event UUID before replay.
     public mutating func observe(_ event: PracticeEvent) {
+        metrics.observe(event)
         guard event.kind == .answerSubmitted, let correct = event.correct,
               let input = event.input, let target = event.target, let assistance = event.assistance else { return }
         if event.firstAttempt {

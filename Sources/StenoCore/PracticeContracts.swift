@@ -64,7 +64,7 @@ public struct PracticeTarget: Codable, Equatable, Sendable {
 
 public enum PracticeEventKind: String, Codable, Sendable {
     case sessionStarted, promptPresented, strokeReceived, answerSubmitted, hintRevealed
-    case promptSkipped, sessionPaused, sessionResumed, promptCompleted, sessionCompleted
+    case promptSkipped, sessionPaused, sessionResumed, promptCompleted, sessionCompleted, sessionAbandoned
 }
 
 public struct PracticeEvent: Codable, Equatable, Sendable {
@@ -86,6 +86,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var correct: Bool? = nil
     public var assistance: Assistance? = nil
     public var elapsed: TimeInterval? = nil
+    public var activeDuration: TimeInterval? = nil
     public var firstStroke: TimeInterval? = nil
     public var interstroke: [TimeInterval]? = nil
     public var input: InputProvenance? = nil

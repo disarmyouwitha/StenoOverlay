@@ -100,7 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "Practice Progress"
             window.contentMinSize = NSSize(width: 350, height: 280)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: PracticeProgressView(session: session))
+            window.contentView = NSHostingView(rootView: PracticeProgressView(session: session, startPractice: { [weak self] in
+                guard let self else { return }
+                self.session.openRecommendedPractice()
+                self.showOverlay()
+                self.panel.makeKey()
+            }))
             window.center()
             progressWindow = window
         }

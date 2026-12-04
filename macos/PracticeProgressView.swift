@@ -2,60 +2,142 @@ import SwiftUI
 
 struct PracticeProgressView: View {
     @ObservedObject var session: PracticeSession
+    let startPractice: () -> Void
+
+    private var profile: LearnerModel { session.learner }
+    private var metrics: PracticeMetrics { profile.metrics }
+
+    private var dueReviews: Int {
+        let scheduler = ReviewScheduler()
+        let now = Date()
+        return profile.skills.filter { id, history in
+            let comfortable = id.hasPrefix("word:") ? profile.parameters.comfortableRecallSeconds : profile.parameters.comfortableMotorSeconds
+            return scheduler.state(for: history, comfortableSeconds: comfortable)?
+                .isDue(at: now, opportunity: profile.firstAttempts) == true
+        }.count
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("\(session.progress.practicedCount) words practiced · \(session.progress.strong.count) strong · \(session.progress.trouble.count) to review")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !session.progress.trouble.isEmpty {
-                        wordRecords("Trouble words", records: session.progress.trouble)
-                    }
-                    if !session.progress.strong.isEmpty {
-                        wordRecords("Strong words", records: session.progress.strong)
-                    }
-                    if !session.progress.rounds.isEmpty {
-                        Text("Recent rounds").font(.caption.bold())
-                        ForEach(Array(session.progress.rounds.prefix(8).enumerated()), id: \.offset) { _, round in
-                            HStack {
-                                Text(round.template)
-                                Spacer()
-                                Text("\(round.accuracy)% first try")
-                                    .foregroundStyle(.secondary)
-                                Text(round.date, format: .dateTime.month(.abbreviated).day())
-                                    .foregroundStyle(.secondary)
-                            }.font(.caption)
-                        }
-                    }
-                    if session.progress.rounds.isEmpty && session.progress.practicedCount == 0 {
-                        Text("Complete a round to see your progress here.")
-                            .font(.caption).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let recommendation = session.recommendedPractice {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Recommended practice").font(.headline)
+                        Text(recommendation.explanation).font(.callout)
+                        Button("Open Adaptive Practice", action: startPractice)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if let error = session.historyError {
+                    Text(error).font(.callout).foregroundStyle(.orange)
+                }
+                summary
+                skills
+                if !session.progress.rounds.isEmpty || session.progress.practicedCount > 0 {
+                    legacyPractice
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
-        .padding(16)
-}
-    private func wordRecords(_ title: String, records: [(word: String, record: WordRecord)]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.bold())
-            ForEach(Array(records.prefix(12).enumerated()), id: \.offset) { _, item in
-                HStack {
-                    Text(item.word)
-                    Spacer()
-                    Text("\(item.record.firstTry)/\(item.record.completed) first try · \(item.record.misses) misses")
-                        .foregroundStyle(.secondary)
-                    if item.record.completed > 0 {
-                        Text(item.record.usualSeconds, format: .number.precision(.fractionLength(1)))
-                            .foregroundStyle(.secondary)
-                        Text("s").foregroundStyle(.secondary)
-                    }
-                }.font(.caption)
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Progress").font(.headline)
+            if let accuracy = metrics.independentAccuracy {
+                metric("Unassisted first-try accuracy",
+                       "\(accuracy.formatted(.percent.precision(.fractionLength(0)))) across \(metrics.independentAttempts) attempts")
+            } else {
+                Text("Complete a few prompts to see your first-try accuracy.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let comparison = metrics.recentAccuracyComparison {
+                let previous = comparison.previous.formatted(.percent.precision(.fractionLength(0)))
+                let recent = comparison.recent.formatted(.percent.precision(.fractionLength(0)))
+                metric("Recent accuracy", "\(previous) → \(recent)")
+                    .help("Compares adjacent groups of recent unassisted first attempts across all exercises.")
+            }
+            metric("Active practice", Duration.seconds(metrics.activeSeconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)))
+            if let spm = metrics.strokesPerMinute {
+                metric("Direct input speed", "\(spm.formatted(.number.precision(.fractionLength(0)))) SPM")
+                    .help("Strokes per minute during measured direct-input response intervals.")
+            }
+            if let latency = metrics.medianRecallSeconds {
+                metric("Recent median recall", "\(latency.formatted(.number.precision(.fractionLength(1)))) s")
+            }
+            metric("Practiced skills", "\(profile.skills.count)")
+            metric("Due reviews", "\(dueReviews)")
+        }
+    }
+
+    private var skills: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            skillGroup("Skills to reinforce", standing: .weak)
+            skillGroup("Strong skills", standing: .strong)
+            let diagnoses = profile.omissionDiagnostics()
+            if !diagnoses.isEmpty {
+                Text("Recent raw-stroke patterns").font(.headline)
+                ForEach(Array(diagnoses.prefix(6)), id: \.key) { item in
+                    metric(item.key.rawValue, "Omitted in \(item.omissions) of \(item.opportunities) relevant strokes")
+                }
+            }
+            if !profile.skills.isEmpty {
+                Text("Skill confidence grows with repeated observations. Limited evidence can mean a skill is still unknown.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
 
+    private func skillGroup(_ title: String, standing: SkillStanding) -> some View {
+        let entries = profile.skills.compactMap { (id, history) -> (id: String, estimate: SkillEstimate, dimension: LearningDimension)? in
+            for dimension in [LearningDimension.recall, .motor, .recognition] {
+                let estimate = history.estimate(dimension)
+                if estimate.count > 0 {
+                    return estimate.standing(profile.parameters) == standing ? (id, estimate, dimension) : nil
+                }
+            }
+            return nil
+        }.sorted { lhs, rhs in
+            lhs.estimate.count == rhs.estimate.count ? lhs.id < rhs.id : lhs.estimate.count > rhs.estimate.count
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            if !entries.isEmpty {
+                Text(title).font(.headline)
+                ForEach(Array(entries.prefix(8)), id: \.id) { entry in
+                    let label = entry.id.split(separator: ":", maxSplits: 1).last.map(String.init) ?? entry.id
+                    let confidence = entry.estimate.confidence(profile.parameters) >= 0.55 ? "more evidence" : "early estimate"
+                    metric(label, "\(entry.dimension.rawValue.capitalized) · \(entry.estimate.count) attempts · \(confidence)")
+                }
+            }
+        }
+    }
+
+    private var legacyPractice: some View {
+        DisclosureGroup("Word drill history") {
+            VStack(alignment: .leading, spacing: 5) {
+                metric("Words practiced", "\(session.progress.practicedCount)")
+                ForEach(Array(session.progress.rounds.prefix(8).enumerated()), id: \.offset) { _, round in
+                    HStack {
+                        Text(round.template)
+                        Spacer()
+                        Text("\(round.accuracy)% first try")
+                        Text(round.date, format: .dateTime.month(.abbreviated).day())
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+    }
 }
