@@ -89,7 +89,7 @@ final class PracticeSession: ObservableObject {
     var usesTypedOutlines: Bool { mode != .text && !usesTypedWords && source == .typedOutlines }
 
     var usesPloverLog: Bool {
-        if usesTypedWords || usesTypedOutlines { return false }
+        if usesTypedOutlines { return false }
         if source == .plover { return true }
         guard source == .automatic,
               ploverSettings.usesWriter || ploverSettings.usesStrokeLog || logOverride != nil else { return false }
@@ -106,7 +106,7 @@ final class PracticeSession: ObservableObject {
     }
 
     var writerOptions: WriterHIDFeed.Options? {
-        guard mode != .text, !usesTypedWords, capturing else { return nil }
+        guard mode != .text, capturing else { return nil }
         let hid = source == .automatic || source == .ploverHID
         let javelin = source == .automatic || source == .javelin
         guard hid || javelin else { return nil }
@@ -180,9 +180,20 @@ final class PracticeSession: ObservableObject {
     }
 
     func accept(_ stroke: StenoStroke) {
+        if handleDrillShortcut(stroke.outline) || usesTypedWords { return }
         recent.insert(stroke, at: 0)
         if recent.count > 8 { recent.removeLast() }
-        if mode == .drill && !usesTypedWords { submitPracticeAnswer(stroke.outline) }
+        if mode == .drill { submitPracticeAnswer(stroke.outline) }
+    }
+
+    private func handleDrillShortcut(_ outline: String) -> Bool {
+        guard mode == .drill, let shortcut = DrillShortcut(rawValue: outline) else { return false }
+        switch shortcut {
+        case .restart: restart()
+        case .previous: drill = drill.adjacent(by: -1)
+        case .next: drill = drill.adjacent(by: 1)
+        }
+        return true
     }
 
     func resumeDrillTiming() {
@@ -204,6 +215,7 @@ final class PracticeSession: ObservableObject {
 
     @discardableResult func submitTypedInput(_ text: String) -> Bool {
         guard usesTypedWords, let token = text.split(whereSeparator: \.isWhitespace).last else { return false }
+        if handleDrillShortcut(token.uppercased()) { return true }
         let answer = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
         return !answer.isEmpty && submitPracticeAnswer(answer)
     }
@@ -447,9 +459,11 @@ struct PracticeView: View {
                 }
             }
             .labelsHidden()
+            .help("Previous drill (#-T) · Next drill (S-S)")
             Button("Restart") {
                 session.restart()
             }
+            .help("Restart drill (R-R)")
         }
         .controlSize(.small)
         .fixedSize()
@@ -705,7 +719,15 @@ struct PracticeView: View {
             .font(.system(.body, design: .monospaced))
             .autocorrectionDisabled()
             .focused($enteringAnswer)
-            .onSubmit(submitDraft)
+            .onSubmit {
+                let round = session.roundVersion
+                let answer = draft
+                Task { @MainActor in
+                    // Give the raw stroke feed time to resolve a shortcut that typed Return.
+                    try? await Task.sleep(for: .milliseconds(125))
+                    if session.roundVersion == round, draft == answer { submitDraft() }
+                }
+            }
     }
 
     private func resetAnswer() {

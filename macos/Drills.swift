@@ -53,6 +53,12 @@ enum PracticeDrill: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    func adjacent(by offset: Int) -> Self {
+        let drills = Self.allCases
+        guard let index = drills.firstIndex(of: self) else { return self }
+        return drills[(index + offset + drills.count) % drills.count]
+    }
+
     var usesTranslatedInput: Bool {
         self == .commonWords || self == .rhyme || self == .trouble
     }
@@ -100,6 +106,12 @@ enum PracticeDrill: String, CaseIterable, Identifiable {
         }
         return Array(result.prefix(count))
     }
+}
+
+enum DrillShortcut: String {
+    case restart = "R-R"
+    case previous = "#-T"
+    case next = "S-S"
 }
 
 struct DrillRun {
