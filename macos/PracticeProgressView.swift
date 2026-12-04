@@ -76,14 +76,15 @@ struct PracticeProgressView: View {
         VStack(alignment: .leading, spacing: 8) {
             skillGroup("Skills to reinforce", standing: .weak)
             skillGroup("Strong skills", standing: .strong)
-            let diagnoses = profile.omissionDiagnostics()
+            let diagnoses = profile.omissionDiagnostics(device: session.diagnosticDevice)
             if !diagnoses.isEmpty {
                 Text("Recent raw-stroke patterns").font(.headline)
+                if let device = session.diagnosticDevice { Text(device).font(.caption).foregroundStyle(.secondary) }
                 ForEach(Array(diagnoses.prefix(6)), id: \.key) { item in
                     metric(item.key.rawValue, "Omitted in \(item.omissions) of \(item.opportunities) relevant strokes")
                 }
             }
-            let sequence = profile.diagnosticErrors
+            let sequence = profile.diagnosticErrors(device: session.diagnosticDevice)
             if sequence.omittedStrokes + sequence.extraStrokes > 0 {
                 metric("Recent stroke sequences", "\(sequence.omittedStrokes) omitted · \(sequence.extraStrokes) extra")
             }
@@ -93,6 +94,7 @@ struct PracticeProgressView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .contain)
     }
 
     private func skillGroup(_ title: String, standing: SkillStanding) -> some View {

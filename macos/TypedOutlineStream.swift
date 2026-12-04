@@ -3,7 +3,7 @@ import Foundation
 struct TypedOutlineStream {
     private var token = ""
     private var discarded = false
-    private static let maxTokenLength = 32
+    private static let maxTokenLength = 192
 
     var hasPendingInput: Bool { !token.isEmpty || discarded }
 
@@ -16,7 +16,7 @@ struct TypedOutlineStream {
         var strokes: [StenoStroke] = []
         for character in characters {
             if character.isWhitespace {
-                if let stroke = finish(allowLowercase: allowLowercase) { strokes.append(stroke) }
+                strokes += finish(allowLowercase: allowLowercase)
             } else if token.count < Self.maxTokenLength {
                 token.append(character)
             } else {
@@ -30,12 +30,15 @@ struct TypedOutlineStream {
         if !token.isEmpty { token.removeLast() }
     }
 
-    mutating func finish(allowLowercase: Bool) -> StenoStroke? {
+    mutating func finish(allowLowercase: Bool) -> [StenoStroke] {
         defer {
             token.removeAll(keepingCapacity: true)
             discarded = false
         }
-        if discarded || (!allowLowercase && token.contains(where: \.isLowercase)) { return nil }
-        return StenoNotation.parse(allowLowercase ? token.uppercased() : token)
+        guard !discarded, allowLowercase || !token.contains(where: \.isLowercase) else { return [] }
+        let spelling = allowLowercase ? token.uppercased() : token
+        let parts = spelling.split(separator: "/", omittingEmptySubsequences: false)
+        let strokes = parts.compactMap { StenoNotation.parse(String($0)) }
+        return parts.count == strokes.count ? strokes : []
     }
 }

@@ -23,7 +23,7 @@ enum StrokeSource: String, CaseIterable {
 final class PracticeSession: ObservableObject {
     @Published var mode = PracticeMode.drill {
         didSet {
-            guard mode != oldValue else { return }
+            guard !applyingProfile, mode != oldValue else { return }
             if oldValue == .drill { pauseDrillTiming() }
             resetChord()
             resumeDrillTiming()
@@ -33,6 +33,7 @@ final class PracticeSession: ObservableObject {
         didSet {
             guard source != oldValue else { return }
             pauseDrillTiming()
+            diagnosticDevice = nil
             defaults.set(source.rawValue, forKey: "strokeInputSource")
             receivedTypedOutline = false
             resetChord()
@@ -62,7 +63,7 @@ final class PracticeSession: ObservableObject {
     }()
     @Published var drill = PracticeDrill.adaptive {
         didSet {
-            if drill != oldValue { restart(ending: oldValue) }
+            if !applyingProfile && drill != oldValue { restart(ending: oldValue) }
         }
     }
     @Published var wordLimit = 300 {
@@ -81,6 +82,10 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var run = DrillRun(prompts: [])
     @Published private(set) var historyError: String?
     @Published private(set) var learner = LearnerModel()
+    @Published private(set) var profiles = PracticeProfiles()
+    private var applyingProfile = false
+    private var studentID: String { profiles.activeID }
+    @Published private(set) var diagnosticDevice: String?
     @Published private(set) var isPracticePaused = false
     enum DictationStatus { case awaitingPlayback, playing, readyForAnswer }
 
@@ -118,7 +123,8 @@ final class PracticeSession: ObservableObject {
         wordLimit = defaults.object(forKey: "drillWordLimit") as? Int ?? 300
         roundSize = defaults.object(forKey: "drillRoundSize") as? Int ?? 20
         shortcutsEnabled = defaults.object(forKey: "practiceShortcutsEnabled") as? Bool ?? true
-        progress = PracticeProgress.load(defaults: defaults)
+        profiles = PracticeProfiles.load(defaults: defaults)
+        progress = PracticeProgress.load(defaults: defaults, studentID: studentID)
         do {
             applyLibrary(try PracticeContent.load(from: libraryURL))
         } catch {
@@ -126,16 +132,7 @@ final class PracticeSession: ObservableObject {
         }
         do {
             let store = try loadHistory()
-            if let data = try store.checkpoint(student: EventStore.localStudent) {
-                let saved = try JSONDecoder().decode(PracticeCheckpoint.self, from: data)
-                drill = saved.drill
-                run = saved.run
-                mode = .drill
-                hasStartedRun = true
-                recovering = true
-                isPracticePaused = saved.manuallyPaused ?? false
-                librarySetID = saved.librarySetID
-            }
+            if let saved = try restoreCheckpoint(from: store, for: studentID) { restoreRun(saved) }
         } catch {
             historyError = "Practice history: " + error.localizedDescription
         }
@@ -178,7 +175,8 @@ final class PracticeSession: ObservableObject {
         if source == .plover { return true }
         guard source == .automatic,
               ploverSettings.usesWriter || ploverSettings.usesStrokeLog || logOverride != nil else { return false }
-        // Plover HID reports already reach the overlay directly in Auto.
+        // Prefer the live writer feed when the same writing can also reach the log.
+        if writerStatus.javelinWriters > 0 { return false }
         return !(writerStatus.hidWriters > 0 && ploverSettings.machine.caseInsensitiveCompare("Plover HID") == .orderedSame)
     }
 
@@ -339,7 +337,7 @@ final class PracticeSession: ObservableObject {
         let exercises = adaptiveExercises
         let difficulty = trainer.startingDifficulty(from: exercises, learner: learner)
         var state = AdaptiveState(seed: UInt64(learner.firstAttempts) &+ 0xd1b54a32d192ed03, initialDifficulty: difficulty)
-        let recommendation = trainer.recommend(from: exercises, learner: learner, at: Date(), state: &state)
+        let recommendation = trainer.recommend(from: exercises, learner: learner, at: Date(), state: &state, device: diagnosticDevice)
         return (recommendation, state)
     }
 
@@ -453,6 +451,7 @@ final class PracticeSession: ObservableObject {
         let outline = Outline(strokes: [Stroke(keys: keys)])
         let quality: TimingQuality = origin == .keyboardChord || origin == .ploverHID ? .completedStroke : .unavailable
         let input = InputProvenance(origin: origin, timing: quality, deviceProfile: device)
+        if canSubmitPrompt, input.exposesRawStroke, diagnosticDevice != device { diagnosticDevice = device }
         if usesTypedWords {
             if canSubmitPrompt, timingActive, run.current != nil {
                 persist([strokeEvidence(stroke.outline, outline: outline, input: input)])
@@ -587,7 +586,7 @@ final class PracticeSession: ObservableObject {
     private func evidence(_ kind: PracticeEventKind, prompt: DrillPrompt? = nil, index: Int? = nil,
                           exercise: PracticeDrill? = nil) -> PracticeEvent {
         let definition = prompt?.definition
-        var event = PracticeEvent(studentID: EventStore.localStudent, sessionID: run.id, kind: kind,
+        var event = PracticeEvent(studentID: studentID, sessionID: run.id, kind: kind,
                                   exerciseID: definition?.id ?? (exercise ?? drill).evidenceID)
         event.exerciseVersion = definition?.version ?? 1
         event.theory = definition?.theoryID ?? ploverSettings.system
@@ -614,10 +613,92 @@ final class PracticeSession: ObservableObject {
 
     private func loadHistory() throws -> EventStore {
         let store = try openHistory()
-        var rebuilt = LearnerModel()
-        try store.replay(student: EventStore.localStudent) { rebuilt.observe($0) }
-        learner = rebuilt
+        learner = try rebuildLearner(from: store, for: studentID)
         history = store
+        return store
+    }
+
+    private func rebuildLearner(from store: EventStore, for id: String) throws -> LearnerModel {
+        var rebuilt = LearnerModel()
+        try store.replay(student: id, learningOnly: true) { rebuilt.observe($0) }
+        return rebuilt
+    }
+
+    private func restoreCheckpoint(from store: EventStore, for id: String) throws -> PracticeCheckpoint? {
+        guard let data = try store.checkpoint(student: id) else { return nil }
+        return try JSONDecoder().decode(PracticeCheckpoint.self, from: data)
+    }
+
+    private func restoreRun(_ saved: PracticeCheckpoint?) {
+        applyingProfile = true
+        defer { applyingProfile = false }
+        drill = saved?.drill ?? .adaptive
+        mode = .drill
+        hasStartedRun = saved != nil
+        recovering = saved != nil
+        isPracticePaused = saved?.manuallyPaused ?? false
+        librarySetID = saved?.librarySetID
+        run = saved?.run ?? makeRun()
+    }
+
+    func createPracticeProfile() throws {
+        var selection = profiles
+        selection.create()
+        try switchPracticeProfile(to: selection)
+    }
+
+    func selectPracticeProfile(_ id: String) throws {
+        var selection = profiles
+        selection.select(id)
+        try switchPracticeProfile(to: selection)
+    }
+
+    private func switchPracticeProfile(to selection: PracticeProfiles) throws {
+        guard selection.activeID != studentID else { return }
+        let store = try flushPracticeHistory()
+        let updatedLearner = try rebuildLearner(from: store, for: selection.activeID)
+        let checkpoint = try restoreCheckpoint(from: store, for: selection.activeID)
+        let savedSelection = try JSONEncoder().encode(selection)
+        let wasPracticing = timingActive
+        pauseDrillTiming()
+        do {
+            _ = try flushPracticeHistory()
+        } catch {
+            if wasPracticing { resumeDrillTiming() }
+            throw error
+        }
+        profiles = selection
+        defaults.set(savedSelection, forKey: PracticeProfiles.defaultsKey)
+        learner = updatedLearner
+        diagnosticDevice = nil
+        progress = PracticeProgress.load(defaults: defaults, studentID: studentID)
+        restoreRun(checkpoint)
+        roundVersion += 1
+        resetChord()
+        resumeDrillTiming()
+    }
+
+    func exportPractice(to url: URL) throws {
+        try flushPracticeHistory().export(student: studentID, to: url)
+    }
+
+    func backUpPractice(to url: URL) throws {
+        try flushPracticeHistory().backup(to: url, replaceExisting: true)
+    }
+
+    private func flushPracticeHistory() throws -> EventStore {
+        let store = try history ?? loadHistory()
+        while let write = pendingWrites.first {
+            try store.append(write.events, checkpoint: write.checkpoint)
+            pendingWrites.removeFirst()
+            let observations = write.events.filter(\.affectsLearner)
+            if !observations.isEmpty {
+                var updated = learner
+                for observation in observations { updated.observe(observation) }
+                learner = updated
+            }
+        }
+        historyError = nil
         return store
     }
 
@@ -625,20 +706,7 @@ final class PracticeSession: ObservableObject {
         do {
             let checkpoint = hasStartedRun ? try JSONEncoder().encode(PracticeCheckpoint(drill: drill, run: run, manuallyPaused: isPracticePaused, librarySetID: librarySetID)) : nil
             pendingWrites.append((events, checkpoint))
-            let store = try history ?? loadHistory()
-            while let write = pendingWrites.first {
-                try store.append(write.events, checkpoint: write.checkpoint)
-                pendingWrites.removeFirst()
-                let observations = write.events.filter {
-                    $0.kind == .answerSubmitted || $0.kind == .promptSkipped || $0.activeDuration != nil
-                }
-                if !observations.isEmpty {
-                    var updated = learner
-                    for observation in observations { updated.observe(observation) }
-                    learner = updated
-                }
-            }
-            historyError = nil
+            _ = try flushPracticeHistory()
         } catch {
             historyError = "Practice history: " + error.localizedDescription
         }
@@ -707,7 +775,7 @@ final class PracticeSession: ObservableObject {
             progress.finish(PracticeRound(date: Date(), template: drill.rawValue, completed: run.completed,
                                           firstTry: run.firstTry, attempts: run.attempts))
         }
-        if attempt.prompt.word != nil || run.current == nil { progress.save(defaults: defaults) }
+        if attempt.prompt.word != nil || run.current == nil { progress.save(defaults: defaults, studentID: studentID) }
         return correct
     }
 
@@ -718,7 +786,7 @@ final class PracticeSession: ObservableObject {
             for event in write.events where event.kind == .answerSubmitted { projected.observe(event) }
         }
         if let latest { projected.observe(latest) }
-        let next = trainer.recommend(from: adaptiveExercises, learner: projected, at: latest?.date ?? Date(), state: &state)
+        let next = trainer.recommend(from: adaptiveExercises, learner: projected, at: latest?.date ?? Date(), state: &state, device: diagnosticDevice)
         run.replaceAdaptivePrompt(next.map(DrillPrompt.init(recommendation:)), state: state)
     }
 
@@ -743,6 +811,7 @@ final class PracticeSession: ObservableObject {
 
     private func handleTypedOutlineEvent(_ event: NSEvent) -> Bool {
         guard source == .automatic || source == .javelin || source == .typedOutlines else { return false }
+        guard source == .typedOutlines || writerStatus.javelinWriters == 0 else { return false }
         if event.type == .keyUp { return typedKeysDown.remove(event.keyCode) != nil }
         if typedKeysDown.contains(event.keyCode) { return true }
         guard event.keyCode != UInt16(kVK_Tab), event.keyCode != UInt16(kVK_Escape) else { return false }
@@ -791,7 +860,7 @@ final class PracticeSession: ObservableObject {
     }
 
     private func finishTypedOutline() {
-        if let stroke = typedStream.finish(allowLowercase: usesTypedOutlines) {
+        for stroke in typedStream.finish(allowLowercase: usesTypedOutlines) {
             acceptTypedOutline(stroke)
         }
     }

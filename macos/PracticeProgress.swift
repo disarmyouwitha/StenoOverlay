@@ -71,15 +71,19 @@ struct PracticeProgress: Codable {
         if rounds.count > 180 { rounds.removeLast() }
     }
 
-    static func load(defaults: UserDefaults = .standard) -> Self {
-        guard let data = defaults.data(forKey: storageKey),
+    private static func storageKey(studentID: String) -> String {
+        studentID == EventStore.localStudent ? storageKey : storageKey + "." + studentID
+    }
+
+    static func load(defaults: UserDefaults = .standard, studentID: String = EventStore.localStudent) -> Self {
+        guard let data = defaults.data(forKey: storageKey(studentID: studentID)),
               let saved = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return saved
     }
 
-    func save(defaults: UserDefaults = .standard) {
+    func save(defaults: UserDefaults = .standard, studentID: String = EventStore.localStudent) {
         if let data = try? JSONEncoder().encode(self) {
-            defaults.set(data, forKey: Self.storageKey)
+            defaults.set(data, forKey: Self.storageKey(studentID: studentID))
         }
     }
 }

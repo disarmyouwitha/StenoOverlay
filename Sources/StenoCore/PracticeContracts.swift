@@ -116,4 +116,8 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     }
 
     public var firstAttempt: Bool { attemptNumber == 1 }
+
+    public var affectsLearner: Bool {
+        kind == .answerSubmitted || kind == .promptSkipped || activeDuration != nil
+    }
 }

@@ -275,18 +275,16 @@ public struct LearnerModel: Equatable, Sendable {
     public private(set) var metrics = PracticeMetrics()
     public private(set) var firstAttempts = 0
     public private(set) var firstTrySuccesses = 0
-    private var recentMotor: [(expected: Outline, actual: Outline)] = []
+    private struct MotorSample: Equatable, Sendable {
+        let expected: Outline
+        let actual: Outline
+    }
+
+    private var recentMotor: [MotorSample] = []
+    private var recentMotorByDevice: [String: [MotorSample]] = [:]
 
     public init(parameters: LearnerParameters = LearnerParameters()) {
         self.parameters = parameters
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.parameters == rhs.parameters && lhs.skills == rhs.skills && lhs.motorErrors == rhs.motorErrors
-            && lhs.contextErrors == rhs.contextErrors && lhs.deviceErrors == rhs.deviceErrors
-            && lhs.metrics == rhs.metrics && lhs.firstAttempts == rhs.firstAttempts
-            && lhs.firstTrySuccesses == rhs.firstTrySuccesses
-            && lhs.recentMotor.elementsEqual(rhs.recentMotor) { $0.expected == $1.expected && $0.actual == $1.actual }
     }
 
     /// Consume in event-store replay order. The store deduplicates by event UUID before replay.
@@ -310,9 +308,12 @@ public struct LearnerModel: Equatable, Sendable {
             if let device = input.deviceProfile { deviceErrors[device, default: MotorErrors()].add(expected: expected, actual: actual) }
             for skill in Set(event.skillIDs) { contextErrors[skill, default: MotorErrors()].add(expected: expected, actual: actual) }
             if event.firstAttempt {
-                recentMotor.append((expected, actual))
-                let maxCount = max(parameters.recentWindow, 1)
-                if recentMotor.count > maxCount { recentMotor.removeFirst() }
+                let sample = MotorSample(expected: expected, actual: actual)
+                let window = max(parameters.recentWindow, 1)
+                Self.append(sample, to: &recentMotor, keeping: window)
+                if let device = input.deviceProfile {
+                    Self.append(sample, to: &recentMotorByDevice[device, default: []], keeping: window)
+                }
             }
         }
         guard event.firstAttempt else { return }
@@ -359,14 +360,23 @@ public struct LearnerModel: Equatable, Sendable {
         }
     }
 
-    public var diagnosticErrors: MotorErrors {
+    private static func append(_ sample: MotorSample, to recent: inout [MotorSample], keeping window: Int) {
+        recent.append(sample)
+        let overflow = recent.count - window
+        if overflow > 0 { recent.removeFirst(overflow) }
+    }
+
+    public var diagnosticErrors: MotorErrors { diagnosticErrors(device: nil) }
+
+    public func diagnosticErrors(device: String?) -> MotorErrors {
+        let samples = device.map { recentMotorByDevice[$0] ?? [] } ?? recentMotor
         var errors = MotorErrors()
-        for item in recentMotor { errors.add(expected: item.expected, actual: item.actual) }
+        for item in samples { errors.add(expected: item.expected, actual: item.actual) }
         return errors
     }
 
-    public func omissionDiagnostics(minimumOmissions: Int = 2) -> [KeyDiagnostic] {
-        diagnosticErrors.keys.compactMap { key, evidence -> KeyDiagnostic? in
+    public func omissionDiagnostics(minimumOmissions: Int = 2, device: String? = nil) -> [KeyDiagnostic] {
+        diagnosticErrors(device: device).keys.compactMap { key, evidence -> KeyDiagnostic? in
             guard evidence.missing >= minimumOmissions, let rate = evidence.omissionRate else { return nil }
             let confidence = Double(evidence.expected) / (Double(evidence.expected) + parameters.confidenceScale)
             return KeyDiagnostic(key: key, omissions: evidence.missing, opportunities: evidence.expected, priority: rate * confidence)

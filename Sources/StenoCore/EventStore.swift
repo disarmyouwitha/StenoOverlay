@@ -69,8 +69,15 @@ public final class EventStore {
                     );
                     PRAGMA user_version = 1;
                     """)
-            case 1: break
+            case 1, 2: break
             default: throw PracticeStorageError(detail: "Practice history requires a newer version of StenoOverlay.")
+            }
+            if version < 2 {
+                try execute("""
+                    ALTER TABLE practice_event ADD COLUMN affects_learner INTEGER NOT NULL DEFAULT 1;
+                    CREATE INDEX event_student_projection ON practice_event(student, affects_learner, sequence);
+                    PRAGMA user_version = 2;
+                    """)
             }
         }
     }
@@ -86,7 +93,7 @@ public final class EventStore {
             var last: Int64?
             for event in events {
                 let inserted = try statement("""
-                    INSERT INTO practice_event(id, student, session, occurred, payload) VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO practice_event(id, student, session, occurred, payload, affects_learner) VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO NOTHING
                     """) { query in
                     try bind(event.id.uuidString, to: query, at: 1)
@@ -94,6 +101,7 @@ public final class EventStore {
                     try bind(event.sessionID.uuidString, to: query, at: 3)
                     try check(sqlite3_bind_double(query, 4, event.date.timeIntervalSince1970))
                     try bind(encoder.encode(event), to: query, at: 5)
+                    try check(sqlite3_bind_int(query, 6, event.affectsLearner ? 1 : 0))
                     try step(query)
                     return sqlite3_changes(database) == 1
                 }
@@ -138,13 +146,14 @@ public final class EventStore {
         return events
     }
 
-    public func replay(student: String, session: UUID? = nil, skill: String? = nil,
+    public func replay(student: String, session: UUID? = nil, skill: String? = nil, learningOnly: Bool = false,
                        _ receive: (PracticeEvent) throws -> Void) throws {
         var sql = "SELECT e.payload FROM practice_event e"
         if skill != nil { sql += " JOIN event_skill s ON s.event = e.sequence" }
         sql += " WHERE e.student = ?"
         if session != nil { sql += " AND e.session = ?" }
         if skill != nil { sql += " AND s.skill = ?" }
+        if learningOnly { sql += " AND e.affects_learner = 1" }
         sql += " ORDER BY e.sequence"
         try statement(sql) { query in
             try bind(student, to: query, at: 1)
@@ -171,6 +180,69 @@ public final class EventStore {
 
     public func legacyAggregate(student: String, source: String) throws -> Data? {
         try storedData("SELECT payload FROM legacy_aggregate WHERE student = ? AND source = ?", student, source)
+    }
+
+    public func checkIntegrity() throws {
+        try statement("PRAGMA quick_check") { query in
+            guard sqlite3_step(query) == SQLITE_ROW, let description = sqlite3_column_text(query, 0),
+                  String(cString: description) == "ok", sqlite3_step(query) == SQLITE_DONE else {
+                throw PracticeStorageError(detail: "Practice history did not pass SQLite's integrity check.")
+            }
+        }
+    }
+
+    public func backup(to destination: URL, replaceExisting: Bool = false) throws {
+        try validateExportLocation(destination)
+        let files = FileManager.default
+        let staging = destination.deletingLastPathComponent().appendingPathComponent(".steno-backup-" + UUID().uuidString)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: staging) }
+        let file = staging.appendingPathComponent("practice.sqlite3")
+        try writeBackup(to: file.path)
+        if replaceExisting, files.fileExists(atPath: destination.path) {
+            _ = try files.replaceItemAt(destination, withItemAt: file)
+        } else {
+            try files.moveItem(at: file, to: destination)
+        }
+    }
+
+    private func writeBackup(to path: String) throws {
+        var connection: OpaquePointer?
+        let status = sqlite3_open_v2(path, &connection, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE, nil)
+        guard status == SQLITE_OK, let connection else {
+            if let connection { sqlite3_close(connection) }
+            throw PracticeStorageError(detail: "Could not create the backup database (SQLite \(status)).")
+        }
+        defer { sqlite3_close(connection) }
+        sqlite3_busy_timeout(connection, 1_000)
+        guard let copy = sqlite3_backup_init(connection, "main", database, "main") else {
+            throw PracticeStorageError(detail: String(cString: sqlite3_errmsg(connection)))
+        }
+        let result = sqlite3_backup_step(copy, -1)
+        let finalized = sqlite3_backup_finish(copy)
+        guard result == SQLITE_DONE, finalized == SQLITE_OK else {
+            throw PracticeStorageError(detail: "SQLite could not finish the backup (\(result), \(finalized)).")
+        }
+    }
+
+    public func export(student: String, to url: URL) throws {
+        try validateExportLocation(url)
+        let archive = PracticeArchive(studentID: student, events: try events(student: student))
+        let exportEncoder = JSONEncoder()
+        exportEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try exportEncoder.encode(archive).write(to: url, options: .atomic)
+    }
+
+    private func validateExportLocation(_ destination: URL) throws {
+        guard let name = sqlite3_db_filename(database, "main") else { return }
+        let path = String(cString: name)
+        guard !path.isEmpty else { return }
+        let target = destination.resolvingSymlinksInPath().standardizedFileURL
+        let databaseURL = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+        let livePaths = [databaseURL.path, databaseURL.path + "-wal", databaseURL.path + "-shm"]
+        guard !livePaths.contains(target.path) else {
+            throw PracticeStorageError(detail: "Choose a destination outside the active practice database files.")
+        }
     }
 
     private func storedData(_ sql: String, _ first: String, _ second: String?) throws -> Data? {

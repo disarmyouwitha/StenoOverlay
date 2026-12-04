@@ -225,8 +225,8 @@ public struct AdaptiveTrainer: Sendable {
     }
 
     public func recommend(from exercises: [ExerciseDefinition], learner: LearnerModel, at date: Date,
-                          state: inout AdaptiveState) -> AdaptiveRecommendation? {
-        let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics().map {
+                          state: inout AdaptiveState, device: String? = nil) -> AdaptiveRecommendation? {
+        let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics(device: device).map {
             (SkillDefinition.key($0.key).id, $0)
         })
         let reviews = ReviewScheduler(parameters: parameters)

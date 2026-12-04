@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct StenoOverlayApp {
@@ -45,6 +46,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         library.target = self
         let log = menu.addItem(withTitle: "Choose Plover Stroke Log…", action: #selector(choosePloverLog), keyEquivalent: "")
         log.target = self
+        let practiceData = menu.addItem(withTitle: "Practice Data", action: nil, keyEquivalent: "")
+        let dataMenu = NSMenu(title: "Practice Data")
+        for (title, action) in [
+            ("Export Practice Events…", #selector(exportPractice)),
+            ("Back Up Practice Database…", #selector(backUpPractice)),
+            ("Start Fresh Practice Profile…", #selector(createPracticeProfile)),
+            ("Switch Practice Profile…", #selector(selectPracticeProfile))
+        ] {
+            dataMenu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        practiceData.submenu = dataMenu
         menu.addItem(.separator())
         let quit = menu.addItem(withTitle: "Quit Steno Overlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
@@ -135,6 +147,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate()
         libraryWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func exportPractice() {
+        exportPracticeFile(backup: false)
+    }
+
+    @objc private func backUpPractice() {
+        exportPracticeFile(backup: true)
+    }
+
+    private func exportPracticeFile(backup: Bool) {
+        let panel = NSSavePanel()
+        panel.title = backup ? "Back Up Practice Database" : "Export Practice Events"
+        panel.allowedContentTypes = backup ? [UTType(filenameExtension: "sqlite3") ?? .data] : [.json]
+        panel.nameFieldStringValue = backup ? "StenoOverlay Practice.sqlite3" : "StenoOverlay Events.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            if backup { try session.backUpPractice(to: url) } else { try session.exportPractice(to: url) }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func createPracticeProfile() {
+        let alert = NSAlert()
+        alert.messageText = "Start a fresh practice profile?"
+        alert.informativeText = "Your existing history and current session will be available under Switch Practice Profile."
+        alert.addButton(withTitle: "Start Fresh")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try session.createPracticeProfile()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func selectPracticeProfile() {
+        let profiles = session.profiles.profiles
+        let activeID = session.profiles.activeID
+        let alert = NSAlert()
+        alert.messageText = "Switch Practice Profile"
+        guard profiles.count > 1 else {
+            alert.informativeText = "There is one practice profile on this Mac."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26))
+        choices.setAccessibilityLabel("Practice profile")
+        choices.addItems(withTitles: profiles.map { $0.id == activeID ? $0.name + " (current)" : $0.name })
+        choices.selectItem(at: profiles.firstIndex { $0.id == activeID } ?? 0)
+        alert.accessoryView = choices
+        alert.addButton(withTitle: "Switch")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, profiles.indices.contains(choices.indexOfSelectedItem) else { return }
+        do {
+            try session.selectPracticeProfile(profiles[choices.indexOfSelectedItem].id)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
     @objc private func choosePloverLog() {

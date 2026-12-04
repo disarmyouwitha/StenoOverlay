@@ -154,7 +154,45 @@ struct OverlayRuntimeTests {
                    "Speech duration must be separate from the student's response interval")
         try expect(adaptiveRestored.learner.skills["dictation:1"]?.estimate(.recall).count == 1,
                    "Connected dictation must contribute recall evidence")
-        print("Overlay runtime passed: recovery, timing, pause, skip, shortcuts, adaptive advancement, imports, multistroke, and simulated dictation.")
+        let learnerBeforeReset = adaptiveRestored.learner
+        let roundBeforeReset = adaptiveRestored.run.id
+        try adaptiveRestored.createPracticeProfile()
+        try expect(adaptiveRestored.learner.firstAttempts == 0 && adaptiveRestored.profiles.profiles.count == 2,
+                   "A fresh profile must isolate learner evidence")
+        let freshID = adaptiveRestored.profiles.activeID
+        let reopenedFresh = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
+        try expect(reopenedFresh.profiles.activeID == freshID && reopenedFresh.learner.firstAttempts == 0,
+                   "The fresh profile choice must survive relaunch")
+        try adaptiveRestored.selectPracticeProfile(EventStore.localStudent)
+        try expect(adaptiveRestored.learner == learnerBeforeReset && adaptiveRestored.run.id == roundBeforeReset,
+                   "Switching back must restore previous learner evidence and checkpoint")
+        try testInputAdapters()
+        print("Overlay runtime passed: practice, recovery, inputs, imports, multistroke, simulated dictation, and local profiles.")
+    }
+
+    private static func testInputAdapters() throws {
+        var text = TypedOutlineStream()
+        try expect(text.append("T/", allowLowercase: false).isEmpty && text.hasPendingInput,
+                   "A trailing slash must remain pending in a typed outline")
+        try expect(text.append("-T ", allowLowercase: false).map(\.outline) == ["T", "-T"],
+                   "Slash-separated text must preserve the hand identity and sequence")
+        try expect(text.append("T//-T ", allowLowercase: false).isEmpty, "Malformed outline sequences must be discarded together")
+
+        var hid = PloverHIDDecoder(lapwing: false)
+        let pressed: [UInt8] = [0x40, 0, 0x20, 0, 0, 0, 0, 0]
+        try expect(hid.receive(reportID: 0x50, bytes: pressed) == nil, "A HID keydown report is an incomplete stroke")
+        try expect(hid.receive(reportID: 0x50, bytes: [0, 0]) == nil, "Malformed frames must not finish the stroke")
+        let empty = Array(repeating: UInt8(0), count: 8)
+        try expect(hid.receive(reportID: 0x50, bytes: empty)?.outline == "T-T", "HID all-up must complete the original stroke")
+        try expect(hid.receive(reportID: 0x50, bytes: empty) == nil, "Repeated all-up reports must not duplicate a stroke")
+
+        var tape = JavelinConsoleDecoder(channel: "c10")
+        try expect(tape.receive(Array("c10 OK\nEV e: p\no: -".utf8)) == [.subscribed],
+                   "The tape must retain a partial report until the newline")
+        try expect(tape.receive(Array("T\n".utf8)).first == .stroke(StenoNotation.parse("-T")!),
+                   "The tape must complete a fragmented final key")
+        let log = #"2026-12-04 10:30:00,123 Stroke(-T : ['-T'])"#
+        try expect(PloverStrokeLog.parse(log[...])?.keys == ["-T"], "Plover logs must preserve the final bank")
     }
 
     private static func expect(_ result: @autoclosure () -> Bool, _ message: String) throws {
