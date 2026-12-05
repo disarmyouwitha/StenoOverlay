@@ -10,6 +10,7 @@ public struct TheoryConcept: Equatable, Sendable {
     public let skill: SkillDefinition
     public let example: Outline
     public let difficulty: Int
+    public let instruction: String
 }
 
 public protocol TheoryProvider: Sendable {
@@ -37,21 +38,21 @@ public struct LapwingTheory: TheoryProvider {
 
     public var concepts: [TheoryConcept] {
         [
-            ("initial", "Initial B", "PW", SkillDomain.initial, 2),
-            ("initial", "Initial D", "TK", .initial, 2),
-            ("initial", "Initial F", "TP", .initial, 2),
-            ("initial", "Initial L", "HR", .initial, 2),
-            ("initial", "Initial M", "PH", .initial, 2),
-            ("final", "Final T", "-T", .final, 2),
-            ("final", "Final S", "-S", .final, 2),
-            ("final", "Final N", "-PB", .final, 2),
-            ("final", "Final M", "-PL", .final, 2),
-            ("vowel", "Long I", "AOEU", .vowel, 3)
-        ].compactMap { category, cue, notation, domain, difficulty in
+            ("initial", "Initial B", "PW", SkillDomain.initial, 2, "Write left P and W together for the B sound at the start of a word."),
+            ("initial", "Initial D", "TK", .initial, 2, "Write left T and K together for the D sound at the start of a word."),
+            ("initial", "Initial F", "TP", .initial, 2, "Write left T and P together for initial F. Right-bank F belongs after the vowel."),
+            ("initial", "Initial L", "HR", .initial, 2, "Write left H and R together for initial L. Use right-bank L for a final L sound."),
+            ("initial", "Initial M", "PH", .initial, 2, "Write left P and H together for M before a vowel."),
+            ("final", "Final T", "-T", .final, 2, "Add the right-bank T to the vowel chord for a final T sound. Left T goes before the vowel."),
+            ("final", "Final S", "-S", .final, 2, "Use right-bank S for a final S sound. Left S goes before the vowel."),
+            ("final", "Final N", "-PB", .final, 2, "Add right-bank P and B together for N after the vowel."),
+            ("final", "Final M", "-PL", .final, 2, "Add right-bank P and L together for M after the vowel."),
+            ("vowel", "Long I", "AOEU", .vowel, 3, "Press all four vowel keys for the vowel sound in words such as time.")
+        ].compactMap { category, cue, notation, domain, difficulty, instruction in
             guard let outline = Outline(notation), let stroke = outline.strokes.first else { return nil }
             let skill = SkillDefinition(id: "lapwing.\(category):\(notation)", label: cue, domain: domain,
                                         prerequisites: stroke.keys.map { SkillDefinition.key($0).id })
-            return TheoryConcept(skill: skill, example: outline, difficulty: difficulty)
+            return TheoryConcept(skill: skill, example: outline, difficulty: difficulty, instruction: instruction)
         }
     }
 
@@ -82,10 +83,12 @@ public struct LapwingTheory: TheoryProvider {
                                       source: "StenoOverlay foundations", difficulty: 2, utility: 0.72)
         }
         let theory = concepts.map { concept in
-            ExerciseDefinition(id: concept.skill.id, cue: concept.skill.label,
+            var exercise = ExerciseDefinition(id: concept.skill.id, cue: concept.skill.label,
                                target: PracticeTarget(mode: .exactOutline, outlines: [concept.example], recallCue: concept.skill.label),
                                skills: [concept.skill], source: "StenoOverlay Lapwing concepts", hints: .introduceOutline,
                                difficulty: concept.difficulty, utility: 0.70, theoryID: identifier)
+            exercise.instruction = concept.instruction
+            return exercise
         }
         return individual + chords + theory
     }

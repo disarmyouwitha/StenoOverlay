@@ -179,7 +179,7 @@ struct OverlayRuntimeTests {
         personal.resumeDrillTiming()
         try testAdaptiveLoop(personal, history: history, folder: folder, id: oldSlot)
         try testInputAdapters()
-        print("Overlay runtime passed: practice, recovery, inputs, imports, multistroke, simulated dictation, and personal history compatibility.")
+        print("Overlay runtime passed: practice, recovery, inputs, imports, multistroke, simulated dictation, connected transfer, and personal history compatibility.")
     }
 
     @MainActor
@@ -245,6 +245,15 @@ struct OverlayRuntimeTests {
         let transfer = try history.events(student: id).first { $0.kind == .answerSubmitted && $0.transfer != nil }
         try expect(transfer?.correct == true && transfer?.assistance == Assistance.none,
                    "The completed transfer must preserve its independent outcome")
+        guard let sentence = session.run.current?.recommendation, let text = sentence.exercise.target.text else {
+            throw RuntimeFailure(errorDescription: "The taught word should lead to connected practice")
+        }
+        try expect(sentence.reason == .connectedApplication && session.needsExplicitTextSubmit,
+                   "Successful word transfer should open a related sentence in the translated text runtime")
+        try expect(session.submitTypedInput(text), "The related sentence should accept a full translated answer")
+        let connected = try history.events(student: id).first { $0.recommendationReason == .connectedApplication }
+        try expect(connected?.connectedPracticeSourceID != nil && connected?.target?.mode == .translatedText,
+                   "History must link connected practice to the earlier word and keep its text-only validation")
         try practiceSet(26, named: "verified-transfer")
         for _ in 0..<26 {
             session.accept(StenoNotation.parse("KAT")!, origin: .ploverHID, device: "Test diagnostic writer")

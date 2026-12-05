@@ -18,3 +18,5 @@
 
 - A transfer prompt measures whether the learner can apply a practised chord pattern to new vocabulary. If a valid local alternative avoids the pattern, choose a different word. Give that alternative ordinary vocabulary credit when applicable.
 - The transfer retest uses the active dictionary revision, an unassisted first result and the existing 20-hour interval measured from the learner's latest exposure.
+
+- Keep each educational stage interpretable. The tutor can follow an isolation result with a chord contrast, test the pattern in a fresh word, offer theory after a miss, and ask for the successful word in a sentence. A pattern match is a teaching signal. The actual sentence assessment stays grounded in translated text.

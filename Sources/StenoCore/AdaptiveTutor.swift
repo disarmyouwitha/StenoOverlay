@@ -34,6 +34,8 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public var contrast: ChordContrast? = nil
     public var transfer: WordTransfer? = nil
     public var transferEligible: Bool? = nil
+    public var instruction: String? = nil
+    var connectedPracticeSourceID: String? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
                 skills: [SkillDefinition], source: String, selection: ExerciseSelectionPolicy = .adaptivePool,
@@ -72,7 +74,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 3
+    public var version = 4
     public var weaknessWeight = 0.30
     public var reviewWeight = 0.25
     public var utilityWeight = 0.20
@@ -81,6 +83,8 @@ public struct AdaptiveParameters: Codable, Equatable, Sendable {
     public var shortlist = 12
     public var cooldown = 3
     public var dailyTransferAttempts = 2
+    public var establishedSkillHintMisses = 2
+    public var connectedApplicationSeconds = 24.0 * 3_600
     public var failedIntervening = 3
     public var assistedIntervening = 5
     public var hesitantIntervening = 8
@@ -132,7 +136,7 @@ public struct ReviewScheduler: Sendable {
 }
 
 public enum RecommendationReason: String, Codable, Sendable {
-    case keyOmission, keyContrast, wordTransfer, delayedTransfer, dueReview, weakSkill, fluency, newMaterial, reinforcement
+    case keyOmission, keyContrast, wordTransfer, delayedTransfer, theoryCoaching, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
 }
 
 public struct AdaptiveRecommendation: Codable, Equatable, Sendable {
@@ -233,6 +237,17 @@ public struct AdaptiveTrainer: Sendable {
 
     public func recommend(from exercises: [ExerciseDefinition], learner: LearnerModel, at date: Date,
                           state: inout AdaptiveState, device: String? = nil, episode: UUID? = nil) -> AdaptiveRecommendation? {
+        if state.pendingContrast == nil, state.rotation == 2,
+           let coaching = learner.theoryCoaching(from: exercises, excludingRecent: state.selectedIDs, device: device) {
+            state.selected(coaching.exercise.id, cooldown: parameters.cooldown)
+            return coaching
+        }
+        if state.pendingContrast == nil, state.rotation == 5,
+           let sentence = learner.connectedApplication(from: exercises, excludingRecent: state.selectedIDs,
+                                                       at: date, maximumAge: parameters.connectedApplicationSeconds) {
+            state.selected(sentence.exercise.id, cooldown: parameters.cooldown)
+            return sentence
+        }
         if state.pendingContrast == nil, state.rotation == 4,
            let transfer = learner.transferRecommendation(from: exercises, at: date, episode: episode, device: device,
                                                          excludingRecent: state.selectedIDs, attemptLimit: parameters.dailyTransferAttempts) {
@@ -284,7 +299,8 @@ public struct AdaptiveTrainer: Sendable {
         }
         state.selected(choice.exercise.id, cooldown: parameters.cooldown)
         return AdaptiveRecommendation(exercise: choice.exercise, reason: choice.reason, explanation: choice.explanation,
-                                      showInitialHint: choice.novel && choice.exercise.hints == .introduceOutline)
+                                      showInitialHint: choice.novel && choice.exercise.hints == .introduceOutline
+                                          && !readyForIndependentIntroduction(choice.exercise, learner: learner))
     }
 
     private func contrastRecommendation(learner: LearnerModel, state: inout AdaptiveState,

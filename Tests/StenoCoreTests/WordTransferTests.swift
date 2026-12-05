@@ -66,6 +66,72 @@ final class WordTransferTests: XCTestCase {
         XCTAssertTrue(resolver.overlayVocabulary(pool, extraLimit: 0, maximumStrokes: 2).isEmpty)
     }
 
+    func testTransferMissOffersRelevantTheoryAndSuccessOffersSentencePractice() throws {
+        var learner = LearnerModel()
+        observeContrast(contrast, in: &learner)
+        observeContrast(contrast.matchedRole, in: &learner)
+        let vocabulary = theory.vocabularyExercises(for: ["cat"], maximumStrokes: 1)
+        let initial = try XCTUnwrap(recommend(learner: learner, from: vocabulary))
+        var miss = answer(initial.exercise, at: now, episode: episode)
+        miss.correct = false
+        miss.outline = Outline("KA")
+        learner.observe(miss)
+
+        let foundations = theory.foundationExercises()
+        let guided = try XCTUnwrap(learner.theoryCoaching(from: foundations, excludingRecent: [], device: nil))
+        XCTAssertEqual(guided.reason, .theoryCoaching)
+        XCTAssertEqual(guided.exercise.cue, "Final T")
+        XCTAssertTrue(guided.showInitialHint)
+        XCTAssertTrue(guided.exercise.instruction?.contains("right-bank T") == true)
+        var presentation = PracticeEvent(studentID: "local", sessionID: UUID(), kind: .promptPresented, exerciseID: guided.exercise.id)
+        presentation.date = now.addingTimeInterval(10)
+        presentation.recommendationReason = .theoryCoaching
+        presentation.shownInstruction = guided.exercise.instruction
+        learner.observe(presentation)
+        XCTAssertNil(learner.theoryCoaching(from: foundations, excludingRecent: [], device: nil))
+
+        let sentence = ExerciseDefinition(id: "copy", cue: "The cat ran.",
+            target: PracticeTarget(mode: .translatedText, text: "The cat ran."),
+            skills: [SkillDefinition(id: "sentence:cat", label: "The cat ran.", domain: .connectedWriting)],
+            source: "test", difficulty: 3, utility: 0.7, delivery: .visual)
+        XCTAssertNil(learner.connectedApplication(from: [sentence], excludingRecent: [], at: now, maximumAge: 100))
+        learner.observe(answer(initial.exercise, at: now.addingTimeInterval(20), episode: episode))
+        let applied = try XCTUnwrap(learner.connectedApplication(from: [sentence], excludingRecent: [],
+                                                                  at: now.addingTimeInterval(21), maximumAge: 100))
+        XCTAssertEqual(applied.reason, .connectedApplication)
+        XCTAssertEqual(applied.exercise.target.mode, .translatedText)
+        XCTAssertEqual(applied.exercise.skills.map(\.id), ["sentence:cat"])
+        XCTAssertTrue(applied.explanation.contains("cat"))
+        var state = AdaptiveState(seed: 5)
+        let recommendations = (0..<7).compactMap { _ in
+            trainer.recommend(from: foundations + [sentence], learner: learner, at: now.addingTimeInterval(30), state: &state)
+        }
+        XCTAssertTrue(recommendations.contains { $0.reason == .connectedApplication })
+    }
+
+    func testEstablishedRecallGetsAnExtraIndependentAttemptBeforeAutoHint() throws {
+        var learner = LearnerModel()
+        let exercise = try XCTUnwrap(theory.vocabularyExercises(for: ["cat"], maximumStrokes: 1).first)
+        XCTAssertTrue(trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: 1))
+        for _ in 0..<12 { learner.observe(answer(exercise, at: now, episode: episode)) }
+        XCTAssertFalse(trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: 1))
+        XCTAssertTrue(trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: 2))
+    }
+
+    func testStrongConstituentSkillsAllowUnhintedIntroduction() throws {
+        var learner = LearnerModel()
+        let word = try XCTUnwrap(theory.vocabularyExercises(for: ["cat"], maximumStrokes: 1).first)
+        XCTAssertFalse(trainer.readyForIndependentIntroduction(word, learner: learner))
+        for key in [StenoPhysicalKey.leftK, .a, .rightT] {
+            let exercise = try XCTUnwrap(theory.foundationExercises().first { $0.id == SkillDefinition.key(key).id })
+            for _ in 0..<12 { learner.observe(answer(exercise, at: now, episode: episode)) }
+        }
+        var state = AdaptiveState(seed: 10)
+        let next = try XCTUnwrap(trainer.recommend(from: [word], learner: learner, at: now, state: &state))
+        XCTAssertEqual(next.reason, .newMaterial)
+        XCTAssertFalse(next.showInitialHint)
+    }
+
     private func recommend(learner: LearnerModel, from pool: [ExerciseDefinition], date: Date? = nil,
                            episode: UUID? = nil) -> AdaptiveRecommendation? {
         var state = AdaptiveState(seed: 13)

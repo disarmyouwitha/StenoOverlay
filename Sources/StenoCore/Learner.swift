@@ -278,12 +278,14 @@ public struct LearnerModel: Equatable, Sendable {
     public private(set) var deviceErrors: [String: MotorErrors] = [:]
     public private(set) var metrics = PracticeMetrics()
     struct ObservedTransfer: Equatable, Sendable {
-        let contrast: ChordContrast
+        let lesson: WordTransfer
+        var contrast: ChordContrast { lesson.contrast }
         var result = TransferResult()
     }
 
     private(set) var wordExposures: [String: Date] = [:]
     private(set) var observedContrasts: [String: ChordContrast] = [:]
+    private(set) var instructionExposures: [String: Date] = [:]
     private(set) var transferResults: [String: ObservedTransfer] = [:]
     public private(set) var firstAttempts = 0
     public private(set) var firstTrySuccesses = 0
@@ -302,6 +304,11 @@ public struct LearnerModel: Equatable, Sendable {
     /// Consume in event-store replay order. The store deduplicates by event UUID before replay.
     public mutating func observe(_ event: PracticeEvent) {
         metrics.observe(event)
+        if event.kind == .promptPresented,
+           event.recommendationReason == .theoryCoaching || event.recommendationReason == .connectedApplication {
+            instructionExposures[event.exerciseID] = event.date
+            if let source = event.connectedPracticeSourceID { instructionExposures["connected:" + source] = event.date }
+        }
         if [.promptPresented, .answerSubmitted, .hintRevealed].contains(event.kind),
            let word = WordTransfer.wordKey(event.target?.text),
            wordExposures[word].map({ $0 < event.date }) ?? true {
@@ -339,7 +346,7 @@ public struct LearnerModel: Equatable, Sendable {
             observedContrasts[contrast.groupID] = contrast.role == .focus ? contrast.matchedRole : contrast
         }
         if let transfer = event.transfer, event.outline != nil, input.origin != .translatedText {
-            transferResults[transfer.skillID, default: ObservedTransfer(contrast: transfer.contrast)]
+            transferResults[transfer.skillID, default: ObservedTransfer(lesson: transfer)]
                 .result.observe(observation, stage: transfer.stage, minimumDelay: parameters.delayedRecallSeconds)
         }
         for skill in Set(event.skillIDs) {

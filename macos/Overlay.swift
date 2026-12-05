@@ -372,6 +372,10 @@ final class PracticeSession: ObservableObject {
         return exercise.target.requiresRecall && !exercise.target.outlines.isEmpty
     }
 
+    var visibleInstruction: String? {
+        run.assistance == .full ? run.current?.definition?.instruction : nil
+    }
+
     var visibleHint: String? {
         guard let prompt = run.current else { return nil }
         if let hint = prompt.hint { return hint }
@@ -379,6 +383,9 @@ final class PracticeSession: ObservableObject {
         switch run.assistance {
         case .none: return nil
         case .partial:
+            if let focus = prompt.definition?.transfer?.contrast.key {
+                return "Include \(focus.rawValue)"
+            }
             if outline.strokes.count > 1 { return outline.strokes.first!.notation() + "/…" }
             guard let key = outline.strokes.first?.keys.first else { return nil }
             return Stroke(keys: [key]).notation() + "…"
@@ -591,6 +598,10 @@ final class PracticeSession: ObservableObject {
         event.exerciseVersion = definition?.version ?? 1
         event.contrast = definition?.contrast
         event.transfer = definition?.transfer
+        event.connectedPracticeSourceID = definition?.connectedPracticeSourceID
+        if kind == .promptPresented || kind == .hintRevealed, run.assistance == .full {
+            event.shownInstruction = definition?.instruction
+        }
         event.practiceEpisodeID = practiceEpisodeID
         if kind == .promptPresented, let recommendation = prompt?.recommendation {
             event.recommendationReason = recommendation.reason
@@ -731,7 +742,8 @@ final class PracticeSession: ObservableObject {
             chooseAdaptivePrompt(after: submitted)
             events.append(completed)
             events += followingPromptEvents()
-        } else if hasOptionalHint, run.assistance == .none {
+        } else if let exercise = prompt.definition, hasOptionalHint, run.assistance == .none,
+                  trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: attempt.number) {
             run.reveal(.partial)
             events.append(evidence(.hintRevealed, prompt: prompt))
         }
@@ -1237,7 +1249,14 @@ struct PracticeView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.65)
                             .padding(.horizontal, 8)
-                            .accessibilityLabel("Steno outline \(hint)")
+                            .accessibilityLabel(session.run.assistance == .partial ? "Partial hint. \(hint)" : "Steno outline \(hint)")
+                    }
+                    if let instruction = session.visibleInstruction {
+                        Text(instruction)
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(4)
+                            .padding(.horizontal, 8)
                     }
                     if let recommendation = prompt.recommendation {
                         Text(recommendation.explanation)
@@ -1255,7 +1274,7 @@ struct PracticeView: View {
                         }
                     }
                     if let miss = session.run.missedStroke {
-                        Text(session.usesTypedWords ? "Got “\(miss)”. Try the word again." : "You stroked \(miss).")
+                        Text(session.usesTypedWords ? "Got “\(miss)”. Try again." : "You stroked \(miss).")
                             .foregroundStyle(.orange)
                             .opacity(opacity)
                             .font(.caption)

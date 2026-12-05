@@ -110,6 +110,8 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var dictionaryRevision: String? = nil
     public var contrast: ChordContrast? = nil
     public var transfer: WordTransfer? = nil
+    public var shownInstruction: String? = nil
+    public var connectedPracticeSourceID: String? = nil
     public var recommendationReason: RecommendationReason? = nil
     public var recommendationExplanation: String? = nil
     public var adaptiveParametersVersion: Int? = nil
@@ -125,6 +127,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
 
     public var affectsLearner: Bool {
         kind == .answerSubmitted || kind == .promptSkipped || activeDuration != nil
+            || (kind == .promptPresented && (recommendationReason == .theoryCoaching || recommendationReason == .connectedApplication))
             || ((kind == .promptPresented || kind == .hintRevealed) && WordTransfer.wordKey(target?.text) != nil)
     }
 }
