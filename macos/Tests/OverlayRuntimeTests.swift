@@ -38,6 +38,7 @@ struct OverlayRuntimeTests {
         var uptime = 100.0
         let speech = TestPracticeSpeech()
 
+        try testWriterSelection()
         try testWriterTelemetry(defaults: defaults, folder: folder)
         try testTypedStrokeEcho(defaults: defaults, folder: folder)
         try testOutlineCheckbox(defaults: defaults, folder: folder)
@@ -347,6 +348,29 @@ struct OverlayRuntimeTests {
         let events = try history.events(student: EventStore.localStudent)
         try expect(events.filter { $0.kind == .answerSubmitted }.count == 5,
                    "A swallowed echo must leave no attempt evidence")
+    }
+
+    @MainActor
+    private static func testWriterSelection() throws {
+        let bytes = StenoSquidTelemetryDecoder.reportBytes
+        func selected(_ name: String, _ transport: String, bytes: Int,
+                      explicit: Bool = false) -> String? {
+            WriterHIDFeed.telemetryTransport(named: name, transport: transport,
+                                             reportBytes: bytes, explicit: explicit)
+        }
+
+        try expect(selected("Steno Squid", "USB", bytes: bytes) == "USB",
+                   "Auto and Javelin should use the direct feed for StenoSquid over USB")
+        try expect(selected("BLECORNE", "Bluetooth", bytes: bytes) == "Bluetooth",
+                   "Existing Boardsource Bluetooth pairings should use the direct feed")
+        try expect(selected("Other Javelin writer", "USB", bytes: bytes) == nil,
+                   "Other Javelin writers should keep using the paper-tape console")
+        try expect(selected("Custom name", "USB", bytes: bytes, explicit: true) == "USB",
+                   "Explicit StenoSquid input should accept a renamed device")
+        try expect(selected("Steno Squid", "USB", bytes: bytes - 1) == nil,
+                   "Only the telemetry report collection should match")
+        let status = WriterHIDFeed.Status(telemetryWriters: 1)
+        try expect(status.directWriters == 1, "Telemetry should suppress other input fallbacks")
     }
 
     @MainActor

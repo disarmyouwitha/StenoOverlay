@@ -18,6 +18,8 @@ final class WriterHIDFeed {
         var telemetryOverUSB = false
         var unavailableJavelin = 0
         var accessFailed = false
+
+        var directWriters: Int { hidWriters + javelinWriters + telemetryWriters }
     }
 
     private enum Interface {
@@ -160,20 +162,31 @@ final class WriterHIDFeed {
         onStatus?(Status())
     }
 
+    static func telemetryTransport(named product: String?, transport: String?, reportBytes: Int?,
+                                   explicit: Bool) -> String? {
+        guard reportBytes == StenoSquidTelemetryDecoder.reportBytes else { return nil }
+        let name = product?.lowercased().filter { !$0.isWhitespace }
+        switch transport?.lowercased() {
+        case "usb" where explicit || name == "stenosquid":
+            return "USB"
+        case "bluetooth", "bluetooth low energy":
+            // Existing Boardsource pairings can retain the original BLECORNE name.
+            return explicit || name == "stenosquid" || name == "blecorne" ? "Bluetooth" : nil
+        default:
+            return nil
+        }
+    }
+
     private func attach(_ device: IOHIDDevice) {
         guard let options, let interface = Interface.detect(device) else { return }
         guard interface == .ploverHID ? options.ploverHID : (options.javelin || options.telemetry) else { return }
-        let transport = (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String)?.lowercased()
-        var telemetryTransport: String?
-        if options.telemetry && interface == .javelin {
-            guard (IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int)
-                    == StenoSquidTelemetryDecoder.reportBytes else { return }
-            switch transport {
-            case "usb": telemetryTransport = "USB"
-            case "bluetooth", "bluetooth low energy": telemetryTransport = "Bluetooth"
-            default: return
-            }
-        }
+        let telemetryTransport = interface == .javelin ? Self.telemetryTransport(
+            named: IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String,
+            transport: IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String,
+            reportBytes: IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int,
+            explicit: options.telemetry
+        ) : nil
+        if options.telemetry && telemetryTransport == nil { return }
         let id = ObjectIdentifier(device)
         guard writers[id] == nil else { return }
         let writer = Writer(device: device, interface: interface, lapwing: options.lapwing, telemetryTransport: telemetryTransport)

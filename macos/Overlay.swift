@@ -206,7 +206,7 @@ final class PracticeSession: ObservableObject {
         guard source == .automatic,
               ploverSettings.usesWriter || ploverSettings.usesStrokeLog || logOverride != nil else { return false }
         // Prefer the live writer feed when the same writing can also reach the log.
-        if writerStatus.javelinWriters > 0 { return false }
+        if writerStatus.javelinWriters + writerStatus.telemetryWriters > 0 { return false }
         return !(writerStatus.hidWriters > 0 && ploverSettings.machine.caseInsensitiveCompare("Plover HID") == .orderedSame)
     }
 
@@ -214,7 +214,7 @@ final class PracticeSession: ObservableObject {
         if usesTypedWords || usesTypedOutlines { return false }
         if source == .keyboard { return true }
         return source == .automatic && !usesPloverLog
-            && writerStatus.hidWriters == 0 && writerStatus.javelinWriters == 0
+            && writerStatus.directWriters == 0
             && writerStatus.waitingJavelin == 0 && writerStatus.unavailableJavelin == 0
     }
 
@@ -231,7 +231,7 @@ final class PracticeSession: ObservableObject {
     var hasPloverLog: Bool { ploverSettings.usesStrokeLog || logOverride != nil }
     var showsPloverSetup: Bool {
         usesPloverLog && !hasPloverLog
-            && (source == .plover || (writerStatus.hidWriters == 0 && writerStatus.javelinWriters == 0))
+            && (source == .plover || writerStatus.directWriters == 0)
     }
 
     func startWriters(_ options: WriterHIDFeed.Options?) {
@@ -885,7 +885,7 @@ final class PracticeSession: ObservableObject {
 
     private func handleTypedOutlineEvent(_ event: NSEvent) -> Bool {
         guard source == .automatic || source == .javelin || source == .typedOutlines else { return false }
-        guard source == .typedOutlines || (writerStatus.javelinWriters == 0 && writerStatus.hidWriters == 0) else { return false }
+        guard source == .typedOutlines || writerStatus.directWriters == 0 else { return false }
         if event.type == .keyUp { return typedKeysDown.remove(event.keyCode) != nil }
         if typedKeysDown.contains(event.keyCode) { return true }
         guard event.keyCode != UInt16(kVK_Tab), event.keyCode != UInt16(kVK_Escape) else { return false }
@@ -1214,15 +1214,23 @@ struct PracticeView: View {
 
     private var inputStatus: String {
         if !session.capturing { return "Click the panel to capture strokes." }
-        if session.usesTypedOutlines || session.receivedTypedOutline { return "Listening for typed outlines such as KAT." }
+        if session.usesTypedOutlines { return "Listening for typed outlines such as KAT." }
         let writers = session.writerStatus
-        if writers.unavailableJavelin > 0 {
-            if session.source == .javelin { return "Waiting for a typed outline such as KAT." }
+        if writers.telemetryWriters > 0 {
+            let transport = writers.telemetryOverUSB ? "USB" : "Bluetooth"
+            if let trace = session.lastWriterTrace {
+                if let spread = trace.pressSpreadMilliseconds { return "StenoSquid \(transport) · \(spread) ms key spread" }
+                return "StenoSquid \(transport) · Incomplete key timing"
+            }
+            return "StenoSquid \(transport) telemetry ready"
         }
-        let direct = writers.hidWriters + writers.javelinWriters
-        if direct > 0 {
-            let label = direct == 1 ? "1 direct input" : "\(direct) direct inputs"
+        if writers.directWriters > 0 {
+            let label = writers.directWriters == 1 ? "1 direct input" : "\(writers.directWriters) direct inputs"
             return session.usesPloverLog && session.hasPloverLog ? label + " + Plover" : label + " ready"
+        }
+        if session.receivedTypedOutline { return "Listening for typed outlines such as KAT." }
+        if writers.unavailableJavelin > 0 && session.source == .javelin {
+            return "Waiting for a typed outline such as KAT."
         }
         if writers.accessFailed { return "macOS couldn’t open the writer’s HID interface." }
         if session.usesPloverLog && !session.usesKeyboardInput {
@@ -1230,14 +1238,7 @@ struct PracticeView: View {
         }
         if writers.waitingJavelin > 0 { return "Connecting to the Javelin paper tape…" }
         switch session.source {
-        case .stenoSquidTelemetry:
-            if writers.telemetryWriters == 0 { return "Connect StenoSquid over USB or Bluetooth…" }
-            let transport = writers.telemetryOverUSB ? "USB" : "Bluetooth"
-            if let trace = session.lastWriterTrace {
-                if let spread = trace.pressSpreadMilliseconds { return "StenoSquid \(transport) · \(spread) ms key spread" }
-                return "StenoSquid \(transport) · Incomplete key timing"
-            }
-            return "StenoSquid \(transport) telemetry ready"
+        case .stenoSquidTelemetry: return "Connect StenoSquid over USB or Bluetooth…"
         case .ploverHID: return "Connect a writer in Plover HID mode."
         case .javelin: return "Connect a Javelin writer with paper tape support."
         case .typedOutlines: return "Write a literal steno outline."
