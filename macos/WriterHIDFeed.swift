@@ -15,6 +15,7 @@ final class WriterHIDFeed {
         var javelinWriters = 0
         var waitingJavelin = 0
         var telemetryWriters = 0
+        var telemetryOverUSB = false
         var unavailableJavelin = 0
         var accessFailed = false
     }
@@ -40,6 +41,7 @@ final class WriterHIDFeed {
         enum Subscription { case pending, active, unavailable }
 
         let device: IOHIDDevice
+        let telemetryTransport: String?
         var hid: PloverHIDDecoder?
         var console: JavelinConsoleDecoder?
         var subscription = Subscription.pending
@@ -58,11 +60,12 @@ final class WriterHIDFeed {
             subscription = .pending
         }
 
-        init(device: IOHIDDevice, interface: Interface, lapwing: Bool, telemetry: Bool) {
+        init(device: IOHIDDevice, interface: Interface, lapwing: Bool, telemetryTransport: String?) {
             self.device = device
+            self.telemetryTransport = telemetryTransport
             if interface == .ploverHID {
                 hid = PloverHIDDecoder(lapwing: lapwing)
-            } else if telemetry {
+            } else if telemetryTransport != nil {
                 renewTelemetry(at: ProcessInfo.processInfo.systemUptime)
             } else {
                 console = JavelinConsoleDecoder(channel: String(format: "c%02d", Int.random(in: 10...98)))
@@ -160,16 +163,22 @@ final class WriterHIDFeed {
     private func attach(_ device: IOHIDDevice) {
         guard let options, let interface = Interface.detect(device) else { return }
         guard interface == .ploverHID ? options.ploverHID : (options.javelin || options.telemetry) else { return }
-        if options.telemetry {
-            guard (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String)?.lowercased() == "usb",
-                  (IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int) == StenoSquidTelemetryDecoder.reportBytes
-            else { return }
+        let transport = (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String)?.lowercased()
+        var telemetryTransport: String?
+        if options.telemetry && interface == .javelin {
+            guard (IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int)
+                    == StenoSquidTelemetryDecoder.reportBytes else { return }
+            switch transport {
+            case "usb": telemetryTransport = "USB"
+            case "bluetooth", "bluetooth low energy": telemetryTransport = "Bluetooth"
+            default: return
+            }
         }
         let id = ObjectIdentifier(device)
         guard writers[id] == nil else { return }
-        let writer = Writer(device: device, interface: interface, lapwing: options.lapwing, telemetry: options.telemetry)
+        let writer = Writer(device: device, interface: interface, lapwing: options.lapwing, telemetryTransport: telemetryTransport)
         writers[id] = writer
-        if options.telemetry {
+        if telemetryTransport != nil {
             writer.telemetryPolling = Task { [weak self, weak writer] in
                 while !Task.isCancelled {
                     guard let writer else { return }
@@ -180,7 +189,7 @@ final class WriterHIDFeed {
                     }
                     if let stream = writer.telemetryStream,
                        writer.awaitingTelemetrySince.map({ now - $0 >= 0.2 }) ?? true {
-                        // Keep the shared USB console free for other traffic if replies stall.
+                        // Keep the shared HID console free for other traffic if replies stall.
                         writer.awaitingTelemetrySince = now
                         writer.sendReport(StenoSquidTelemetryDecoder.request(stream: stream))
                     }
@@ -219,7 +228,7 @@ final class WriterHIDFeed {
                 guard !keys.isEmpty else { continue }
                 let stroke = Stroke(keys: keys)
                 onStroke?(StenoStroke(outline: stroke.notation(), keys: Set(keys.map(\.rawValue))),
-                          .stenoSquidTelemetry, profile ?? "StenoSquid USB", chord.trace)
+                          .stenoSquidTelemetry, profile ?? "StenoSquid", chord.trace)
             }
             return
         }
@@ -243,7 +252,10 @@ final class WriterHIDFeed {
             if writer.hid != nil {
                 status.hidWriters += 1
             } else if writer.telemetryDecoder != nil {
-                if writer.subscription == .active { status.telemetryWriters += 1 }
+                if writer.subscription == .active {
+                    status.telemetryWriters += 1
+                    status.telemetryOverUSB = status.telemetryOverUSB || writer.telemetryTransport == "USB"
+                }
             } else {
                 switch writer.subscription {
                 case .pending: status.waitingJavelin += 1

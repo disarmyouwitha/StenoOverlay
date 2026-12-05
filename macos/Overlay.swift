@@ -17,7 +17,13 @@ enum StrokeSource: String, CaseIterable {
     case typedOutlines = "Typed outlines"
     case ploverHID = "Plover HID"
 
-    var label: String { self == .javelin ? "Javelin" : rawValue }
+    var label: String {
+        switch self {
+        case .javelin: return "Javelin"
+        case .stenoSquidTelemetry: return "StenoSquid"
+        default: return rawValue
+        }
+    }
 }
 
 @MainActor
@@ -1225,12 +1231,13 @@ struct PracticeView: View {
         if writers.waitingJavelin > 0 { return "Connecting to the Javelin paper tape…" }
         switch session.source {
         case .stenoSquidTelemetry:
-            if session.writerStatus.telemetryWriters == 0 { return "Waiting for StenoSquid telemetry over USB…" }
+            if writers.telemetryWriters == 0 { return "Connect StenoSquid over USB or Bluetooth…" }
+            let transport = writers.telemetryOverUSB ? "USB" : "Bluetooth"
             if let trace = session.lastWriterTrace {
-                if let spread = trace.pressSpreadMilliseconds { return "StenoSquid USB · \(spread) ms key spread" }
-                return "StenoSquid USB · Incomplete key timing"
+                if let spread = trace.pressSpreadMilliseconds { return "StenoSquid \(transport) · \(spread) ms key spread" }
+                return "StenoSquid \(transport) · Incomplete key timing"
             }
-            return "StenoSquid USB telemetry ready"
+            return "StenoSquid \(transport) telemetry ready"
         case .ploverHID: return "Connect a writer in Plover HID mode."
         case .javelin: return "Connect a Javelin writer with paper tape support."
         case .typedOutlines: return "Write a literal steno outline."
