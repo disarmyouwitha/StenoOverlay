@@ -28,6 +28,8 @@ Run `./macos/build.sh` from the project directory to rebuild the app with Xcode 
 
 On a fresh profile the overlay opens in **Drill → Adaptive Practice**. Click the overlay to practice, and use **Pause**, **Resume**, **Skip**, or **Hint** when available. Switching focus pauses timing automatically. The open session returns when you relaunch. To use a navigation stroke in a lesson, turn off **Steno shortcuts** in the drill settings menu.
 
+**Always show outlines** is checked by default in Adaptive Practice. Leave it checked to copy complete word outlines. Uncheck it when you want to work from memory and use **Hint** for individual prompts.
+
 When the tutor sees a recurring raw-stroke omission, it can give you the key by itself, then compare two chords that differ at that key. After a successful contrast it can ask for a word you have yet to practice in StenoOverlay. A miss can lead to a short Lapwing explanation. An independent success can lead to sentence practice or a later recall check.
 
 Open **Steno → Practice Progress…** to see your next recommended exercise, evidence confidence, first-try accuracy and active practice. History is stored locally in `~/Library/Application Support/StenoOverlay/practice.sqlite3`. Run `swift test` for the learning core and `./macos/test-runtime.sh` for automated overlay runtime checks.

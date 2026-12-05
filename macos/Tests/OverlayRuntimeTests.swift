@@ -38,6 +38,9 @@ struct OverlayRuntimeTests {
         var uptime = 100.0
         let speech = TestPracticeSpeech()
 
+        try testOutlineCheckbox(defaults: defaults, folder: folder)
+        defaults.set(false, forKey: "adaptiveAlwaysShowOutlines")
+
         let initial = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(initial.drill == .adaptive, "A new student should see Adaptive Practice")
         initial.drill = .bothHands
@@ -260,6 +263,44 @@ struct OverlayRuntimeTests {
         }
         try expect(session.learner.omissionDiagnostics(device: "Test diagnostic writer").isEmpty,
                    "Sustained correct raw attempts must clear the recent diagnostic priority")
+    }
+
+    @MainActor
+    private static func testOutlineCheckbox(defaults: UserDefaults, folder: URL) throws {
+        let path = folder.appendingPathComponent("outline-checkbox.sqlite3").path
+        let history = try EventStore(path: path)
+        let exercise = ExerciseDefinition(id: "word.may", cue: "may",
+            target: PracticeTarget(mode: .exactOutline, text: "may", outlines: [Outline("PHAEU")!]),
+            skills: [SkillDefinition(id: "word:may", label: "may", domain: .word)],
+            source: "test", hints: .onRequest, difficulty: 3, utility: 1)
+        let recommendation = AdaptiveRecommendation(exercise: exercise, reason: .wordTransfer,
+                                                    explanation: "Try this from memory.", showInitialHint: false)
+        var run = DrillRun(prompts: [])
+        run.replaceAdaptivePrompt(DrillPrompt(recommendation: recommendation), state: AdaptiveState(seed: 1))
+        run.reveal(.partial)
+        let checkpoint = try JSONEncoder().encode(PracticeCheckpoint(drill: .adaptive, run: run))
+        let id = EventStore.localStudent
+        let started = PracticeEvent(studentID: id, sessionID: run.id, kind: .sessionStarted, exerciseID: exercise.id)
+        try history.append([started], checkpoint: checkpoint)
+
+        let open = { try EventStore(path: path) }
+        let restored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil)
+        restored.capturing = true
+        restored.resumeDrillTiming()
+        try expect(restored.alwaysShowOutlines && restored.visibleHint == "PHAEU" && restored.run.assistance == .full,
+                   "On by default, the checkbox should show the complete outline on the resumed prompt")
+        restored.alwaysShowOutlines = false
+        try expect(restored.visibleHint == nil && restored.run.assistance == .full,
+                   "Unchecking should hide the outline without erasing assistance")
+        let reopened = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil)
+        reopened.capturing = true
+        reopened.resumeDrillTiming()
+        try expect(!reopened.alwaysShowOutlines && reopened.visibleHint == nil, "The setting should persist across launches")
+        reopened.revealPracticeHint()
+        try expect(reopened.visibleHint == "PHAEU", "The one-off hint should still show the full outline")
+        let events = try history.events(student: id)
+        try expect(events.filter { $0.kind == .hintRevealed && $0.assistance == .full }.count == 2,
+                   "Automatic and requested hints should retain their evidence across relaunch")
     }
 
     private static func testInputAdapters() throws {

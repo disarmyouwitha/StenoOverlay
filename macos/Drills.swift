@@ -201,6 +201,7 @@ struct DrillRun: Codable {
     private(set) var missedStroke: String?
     private var skipped: Int? = nil
     private(set) var revealedAssistance: Assistance? = nil
+    private(set) var automaticFullOutline: Bool? = nil
     private var attemptsOnPrompt = 0
 
     init(_ drill: PracticeDrill) {
@@ -230,8 +231,9 @@ struct DrillRun: Codable {
         return revealedAssistance ?? .none
     }
 
-    mutating func reveal(_ level: Assistance) {
+    mutating func reveal(_ level: Assistance, automaticFullOutline: Bool = false) {
         revealedAssistance = level
+        self.automaticFullOutline = automaticFullOutline
     }
 
     mutating func skip() {
@@ -244,6 +246,7 @@ struct DrillRun: Codable {
         missedStroke = nil
         attemptsOnPrompt = 0
         revealedAssistance = nil
+        automaticFullOutline = nil
         pendingStrokes = nil
         deliveries = nil
     }

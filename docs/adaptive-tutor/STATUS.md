@@ -2,7 +2,7 @@
 
 Baseline was main at `9975d08`. Its universal build passed. There was no pre-existing automated test suite. Physical writer behavior was not measured as part of the baseline.
 
-Last completed phase is Phase 11 on `codex/adaptive-tutor-phase-11`, following Phase 10 at `a9d8161`. The app keeps one personal learner.
+Last completed phase is Phase 12 on `codex/adaptive-tutor-phase-12`, following Phase 11 at `feff8b0`. Adaptive Practice offers a beginner outline checkbox.
 
 | Phase | Branch | Commit | Checkpoint |
 | --- | --- | --- | --- |
@@ -18,16 +18,18 @@ Last completed phase is Phase 11 on `codex/adaptive-tutor-phase-11`, following P
 | 9 | `codex/adaptive-tutor-phase-09` | `50a071a` | Same-device isolation and paired contrast with separate outcomes |
 | 10 | `codex/adaptive-tutor-phase-10` | `a9d8161` | Dictionary-aware word transfer and delayed verification |
 | 11 | `codex/adaptive-tutor-phase-11` | branch tip | Targeted theory instruction, connected application and adaptive assistance |
+| 12 | `codex/adaptive-tutor-phase-12` | branch tip | Persistent full-outline checkbox with recorded assistance |
 
 ## Automated validation
 
+- Phase 12 passed all 41 SwiftPM tests. The native test verified that the checkbox shows the full outline on a resumed prompt, preserves assistance when unchecked, remembers the setting, and retains the one-off Hint button.
 - Phase 11 passed all 41 SwiftPM tests, the universal macOS build, and the native isolation → contrast → unhinted word transfer → connected sentence test. Core tests also verified guided theory after a miss and assistance timing for established recall.
 - Phase 10 passed 38 SwiftPM tests, the universal macOS build and the native isolation → contrast → unhinted word transfer test. Delayed transfer and dictionary revision behavior use deterministic test clocks.
 - Phase 9 passed 35 SwiftPM tests, the universal macOS build, and the native isolation-to-contrast runtime checkpoint.
 - Phase 8 passed all 33 SwiftPM tests, the universal build and the native runtime test for mixed historical slots, checkpoint reopening and complete export. Existing event rows and backups retain their original IDs.
 - The core checks include schema v1 migration, 8,000-event deterministic replay, WAL backup, rollback and idempotence checks, alternative outlines, timed multistroke evidence and synthetic learners.
 - The native runtime test exercised the actual macOS practice session with temporary data and simulated input. Repeated omitted final `-T` selected a `-T` probe, saved its rationale, and sustained correct attempts cleared the device-specific diagnostic. The same suite verified restart recovery, controls, imports, preserved legacy slots, input decoders and dictation clock separation.
-- Universal arm64 and x86_64 builds passed at each checkpoint, through Phase 11. The final bundle passed strict signature verification.
+- Universal arm64 and x86_64 builds passed at each checkpoint, through Phase 12. The final bundle passed strict signature verification.
 
 ## Remaining validation and scope
 

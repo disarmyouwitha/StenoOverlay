@@ -43,6 +43,12 @@ final class PracticeSession: ObservableObject {
     @Published var logOverride: URL? {
         didSet { defaults.set(logOverride, forKey: "ploverStrokeLog") }
     }
+    @Published var alwaysShowOutlines = true {
+        didSet {
+            defaults.set(alwaysShowOutlines, forKey: "adaptiveAlwaysShowOutlines")
+            if revealAutomaticOutline() { persist([evidence(.hintRevealed, prompt: run.current)]) }
+        }
+    }
     @Published var shortcutsEnabled = true {
         didSet { defaults.set(shortcutsEnabled, forKey: "practiceShortcutsEnabled") }
     }
@@ -123,6 +129,7 @@ final class PracticeSession: ObservableObject {
         logOverride = defaults.url(forKey: "ploverStrokeLog")
         wordLimit = defaults.object(forKey: "drillWordLimit") as? Int ?? 300
         roundSize = defaults.object(forKey: "drillRoundSize") as? Int ?? 20
+        alwaysShowOutlines = defaults.object(forKey: "adaptiveAlwaysShowOutlines") as? Bool ?? true
         shortcutsEnabled = defaults.object(forKey: "practiceShortcutsEnabled") as? Bool ?? true
         progress = PracticeProgress.load(defaults: defaults, studentID: historyID)
         do {
@@ -372,8 +379,19 @@ final class PracticeSession: ObservableObject {
         return exercise.target.requiresRecall && !exercise.target.outlines.isEmpty
     }
 
+    var hasVisibleFullOutline: Bool {
+        run.assistance == .full && (run.automaticFullOutline != true || alwaysShowOutlines)
+    }
+
     var visibleInstruction: String? {
-        run.assistance == .full ? run.current?.definition?.instruction : nil
+        hasVisibleFullOutline ? run.current?.definition?.instruction : nil
+    }
+
+    private func revealAutomaticOutline() -> Bool {
+        guard drill == .adaptive, alwaysShowOutlines, canPractice, timingActive, hasOptionalHint,
+              run.assistance != .full else { return false }
+        run.reveal(.full, automaticFullOutline: true)
+        return true
     }
 
     var visibleHint: String? {
@@ -389,12 +407,12 @@ final class PracticeSession: ObservableObject {
             if outline.strokes.count > 1 { return outline.strokes.first!.notation() + "/…" }
             guard let key = outline.strokes.first?.keys.first else { return nil }
             return Stroke(keys: [key]).notation() + "…"
-        case .full: return outline.notation
+        case .full: return hasVisibleFullOutline ? outline.notation : nil
         }
     }
 
     func revealPracticeHint() {
-        guard canPractice, timingActive, hasOptionalHint, run.assistance != .full else { return }
+        guard canPractice, timingActive, hasOptionalHint, !hasVisibleFullOutline else { return }
         run.reveal(.full)
         var reveal = evidence(.hintRevealed, prompt: run.current)
         reveal.activeDuration = clock.interact(at: uptime)
@@ -565,7 +583,9 @@ final class PracticeSession: ObservableObject {
         if hasStartedRun {
             if !isDictation { clock.resume(at: uptime, recovering: recovering) }
             recovering = false
-            persist([evidence(.sessionResumed, prompt: run.current)])
+            let exposed = revealAutomaticOutline()
+            let resumed = evidence(.sessionResumed, prompt: run.current)
+            persist(exposed ? [resumed, evidence(.hintRevealed, prompt: run.current)] : [resumed])
         } else {
             hasStartedRun = true
             clock.present(at: uptime, active: !isDictation)
@@ -585,8 +605,9 @@ final class PracticeSession: ObservableObject {
 
     private func presentationEvents() -> [PracticeEvent] {
         guard let prompt = run.current else { return [] }
+        let exposed = revealAutomaticOutline()
         let presented = evidence(.promptPresented, prompt: prompt)
-        if prompt.hint != nil { return [presented, evidence(.hintRevealed, prompt: prompt)] }
+        if exposed || prompt.hint != nil { return [presented, evidence(.hintRevealed, prompt: prompt)] }
         return [presented]
     }
 
@@ -1259,7 +1280,9 @@ struct PracticeView: View {
                             .padding(.horizontal, 8)
                     }
                     if let recommendation = prompt.recommendation {
-                        Text(recommendation.explanation)
+                        Text(session.alwaysShowOutlines && session.hasVisibleFullOutline && recommendation.exercise.transfer != nil
+                             ? "Copy the full outline shown above."
+                             : recommendation.explanation)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -1320,6 +1343,11 @@ struct PracticeView: View {
 
     private var drillSettings: some View {
         HStack(spacing: 6) {
+            if session.drill == .adaptive {
+                Toggle("Always show outlines", isOn: $session.alwaysShowOutlines)
+                    .toggleStyle(.checkbox)
+                    .help("Show the full outline whenever Adaptive Practice has one available.")
+            }
             if session.drill == .commonWords {
                 Picker("Word pool", selection: $session.wordLimit) {
                     ForEach([300, 500, 1000], id: \.self) { Text("Top \($0)").tag($0) }
@@ -1336,7 +1364,7 @@ struct PracticeView: View {
             }
             Spacer(minLength: 0)
             if session.run.current != nil {
-                if session.hasOptionalHint && session.run.assistance != .full {
+                if session.hasOptionalHint && !session.hasVisibleFullOutline {
                     Button("Hint", action: session.revealPracticeHint).disabled(!session.canPractice)
                 }
                 Button("Skip", action: session.skipPracticePrompt).disabled(!session.canPractice)
