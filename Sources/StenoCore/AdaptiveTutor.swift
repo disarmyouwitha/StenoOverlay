@@ -35,6 +35,7 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public var transfer: WordTransfer? = nil
     public var transferEligible: Bool? = nil
     public var instruction: String? = nil
+    public var foundationStage: FoundationStage? = nil
     var connectedPracticeSourceID: String? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
@@ -74,7 +75,14 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 4
+    public var version = 5
+    public var paceFoundations = false
+    public var foundationWindow = 12
+    public var foundationMinimumAttempts = 8
+    public var foundationAdvanceAccuracy = 0.80
+    public var letterVariety = 6
+    public var combinationVariety = 4
+    public var starterWordVariety = 4
     public var weaknessWeight = 0.30
     public var reviewWeight = 0.25
     public var utilityWeight = 0.20
@@ -136,7 +144,7 @@ public struct ReviewScheduler: Sendable {
 }
 
 public enum RecommendationReason: String, Codable, Sendable {
-    case keyOmission, keyContrast, wordTransfer, delayedTransfer, theoryCoaching, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
+    case foundationPractice, keyOmission, keyContrast, wordTransfer, delayedTransfer, theoryCoaching, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
 }
 
 public struct AdaptiveRecommendation: Codable, Equatable, Sendable {
@@ -235,32 +243,43 @@ public struct AdaptiveTrainer: Sendable {
         return 1
     }
 
+    public func isWithinFoundationPacing(_ exercise: ExerciseDefinition, from exercises: [ExerciseDefinition],
+                                         learner: LearnerModel) -> Bool {
+        !parameters.paceFoundations || FoundationPacing.evaluate(exercises: exercises, learner: learner, parameters: parameters)
+            .allows(exercise)
+    }
+
     public func recommend(from exercises: [ExerciseDefinition], learner: LearnerModel, at date: Date,
                           state: inout AdaptiveState, device: String? = nil, episode: UUID? = nil) -> AdaptiveRecommendation? {
-        if state.pendingContrast == nil, state.rotation == 2,
+        let pacing = parameters.paceFoundations
+            ? FoundationPacing.evaluate(exercises: exercises, learner: learner, parameters: parameters) : nil
+        let allowsAdvanced = pacing == nil || pacing?.stage == .openPractice
+        if pacing?.stage == .letters { state.pendingContrast = nil }
+        if allowsAdvanced, state.pendingContrast == nil, state.rotation == 2,
            let coaching = learner.theoryCoaching(from: exercises, excludingRecent: state.selectedIDs, device: device) {
             state.selected(coaching.exercise.id, cooldown: parameters.cooldown)
             return coaching
         }
-        if state.pendingContrast == nil, state.rotation == 5,
+        if allowsAdvanced, state.pendingContrast == nil, state.rotation == 5,
            let sentence = learner.connectedApplication(from: exercises, excludingRecent: state.selectedIDs,
                                                        at: date, maximumAge: parameters.connectedApplicationSeconds) {
             state.selected(sentence.exercise.id, cooldown: parameters.cooldown)
             return sentence
         }
-        if state.pendingContrast == nil, state.rotation == 4,
+        if allowsAdvanced, state.pendingContrast == nil, state.rotation == 4,
            let transfer = learner.transferRecommendation(from: exercises, at: date, episode: episode, device: device,
                                                          excludingRecent: state.selectedIDs, attemptLimit: parameters.dailyTransferAttempts) {
             state.selected(transfer.exercise.id, cooldown: parameters.cooldown)
             return transfer
         }
-        if let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
+        if pacing?.stage != .letters, let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
         let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics(device: device).map {
             (SkillDefinition.key($0.key).id, $0)
         })
         let reviews = ReviewScheduler(parameters: parameters)
-        let candidates = exercises.filter { $0.selection == .adaptivePool }
+        let candidates = exercises.filter { $0.selection == .adaptivePool && (pacing?.allows($0) ?? true) }
         let nearby = candidates.filter { exercise in
+            if !allowsAdvanced { return true }
             if exercise.difficulty <= state.difficulty + 1 { return true }
             // Keep previously practiced material eligible for review when current difficulty falls.
             guard let id = exercise.skills.first?.id, let history = learner.skills[id] else { return false }
@@ -268,7 +287,9 @@ public struct AdaptiveTrainer: Sendable {
             return reviews.state(for: history, comfortableSeconds: comfortable)?
                 .isDue(at: date, opportunity: learner.firstAttempts) == true
         }
-        let playable = nearby.isEmpty ? candidates : nearby
+        let frontier = nearby.filter { $0.foundationStage == pacing?.stage }
+        let staged = !allowsAdvanced && !frontier.isEmpty && (state.rotation.isMultiple(of: 2) || pacing?.struggling == true)
+        let playable = staged ? frontier : (nearby.isEmpty ? candidates : nearby)
         let fresh = playable.filter { !state.selectedIDs.contains($0.id) }
         let available = fresh.isEmpty ? playable : fresh
         let difficulty = state.difficulty
@@ -298,7 +319,9 @@ public struct AdaptiveTrainer: Sendable {
             if ticket < 0 { break }
         }
         state.selected(choice.exercise.id, cooldown: parameters.cooldown)
-        return AdaptiveRecommendation(exercise: choice.exercise, reason: choice.reason, explanation: choice.explanation,
+        let guidance = !allowsAdvanced && choice.reason != .keyOmission ? pacing?.guidance : nil
+        return AdaptiveRecommendation(exercise: choice.exercise, reason: guidance == nil ? choice.reason : .foundationPractice,
+                                      explanation: guidance ?? choice.explanation,
                                       showInitialHint: choice.novel && choice.exercise.hints == .introduceOutline
                                           && !readyForIndependentIntroduction(choice.exercise, learner: learner))
     }

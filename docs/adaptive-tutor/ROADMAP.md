@@ -15,6 +15,7 @@
 | 10 | 10 | Dictionary-aware transfer and delayed verification |
 | 11 | 11 | Targeted Lapwing explanations, connected application and assistance calibrated to evidence |
 | 12 | 12 | Beginner outline checkbox in Adaptive Practice |
+| 13 | 13 | Beginner progression, step-back scheduling, and typed stroke echo protection |
 
 Each branch starts from its predecessor. Run package tests and the native build before pushing each completed checkpoint.
 

@@ -69,18 +69,23 @@ public struct LapwingTheory: TheoryProvider {
             let stroke = Stroke(keys: [key])
             guard let outline = Outline(strokes: [stroke]) else { return nil }
             let skill = SkillDefinition.key(key)
-            return ExerciseDefinition(id: skill.id, cue: stroke.notation(),
+            var exercise = ExerciseDefinition(id: skill.id, cue: stroke.notation(),
                                       target: PracticeTarget(mode: .exactOutline, outlines: [outline]), skills: [skill],
                                       source: "StenoOverlay foundations", difficulty: 1, utility: 0.85)
+            exercise.foundationStage = .letters
+            return exercise
         }
+        let starterCombinations: Set = ["KA", "RA", "HA", "PA", "SA", "AT", "ET", "AP", "AR", "KE", "RE", "HE"]
         let combinations = ["ST", "TK", "PW", "HR", "-FR", "-PB", "-LG", "-TS", "-DZ", "AO", "EU", "AE",
-                            "AOE", "AOEU", "SA", "OE", "AF", "TO", "RET", "AT", "ET", "AFT", "S-R", "H-T", "TK-PB"]
+                            "AOE", "AOEU", "SA", "OE", "AF", "TO", "RET", "AT", "ET", "AFT", "S-R", "H-T", "TK-PB", "KA", "RA", "HA", "PA", "AP", "APB", "AR", "KE", "RE", "HE"]
         let chords = combinations.compactMap { notation -> ExerciseDefinition? in
             guard let outline = Outline(notation), let stroke = outline.strokes.first else { return nil }
             let skill = SkillDefinition.chord(stroke)
-            return ExerciseDefinition(id: skill.id, cue: outline.notation,
+            var exercise = ExerciseDefinition(id: skill.id, cue: outline.notation,
                                       target: PracticeTarget(mode: .exactOutline, outlines: [outline]), skills: [skill],
-                                      source: "StenoOverlay foundations", difficulty: 2, utility: 0.72)
+                                      source: "StenoOverlay foundations", difficulty: 2, utility: starterCombinations.contains(notation) ? 0.91 : 0.72)
+            exercise.foundationStage = .combinations
+            return exercise
         }
         let theory = concepts.map { concept in
             var exercise = ExerciseDefinition(id: concept.skill.id, cue: concept.skill.label,
@@ -88,6 +93,7 @@ public struct LapwingTheory: TheoryProvider {
                                skills: [concept.skill], source: "StenoOverlay Lapwing concepts", hints: .introduceOutline,
                                difficulty: concept.difficulty, utility: 0.70, theoryID: identifier)
             exercise.instruction = concept.instruction
+            if concept.difficulty == 2 { exercise.foundationStage = .combinations }
             return exercise
         }
         return individual + chords + theory

@@ -38,11 +38,14 @@ struct OverlayRuntimeTests {
         var uptime = 100.0
         let speech = TestPracticeSpeech()
 
+        try testTypedStrokeEcho(defaults: defaults, folder: folder)
         try testOutlineCheckbox(defaults: defaults, folder: folder)
         defaults.set(false, forKey: "adaptiveAlwaysShowOutlines")
 
         let initial = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
         try expect(initial.drill == .adaptive, "A new student should see Adaptive Practice")
+        try expect(initial.run.current?.definition?.foundationStage == .letters,
+                   "A new student should start with single keys")
         initial.drill = .bothHands
         initial.capturing = true
         initial.resumeDrillTiming()
@@ -170,7 +173,7 @@ struct OverlayRuntimeTests {
         preserved.input = InputProvenance(origin: .translatedText, timing: .submissionOnly)
         let checkpoint = try JSONEncoder().encode(PracticeCheckpoint(drill: .dictation, run: adaptiveRestored.run))
         try history.append([preserved], checkpoint: checkpoint)
-        let personal = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, monotonicTime: { uptime })
+        let personal = PracticeSession(defaults: defaults, openHistory: open, libraryURL: libraryPath, paceFoundations: false, monotonicTime: { uptime })
         try expect(personal.learner.skills["word:legacy"]?.firstTryCount == 1
                     && personal.learner.skills["dictation:1"]?.firstTryCount == 1
                     && personal.run.id == dictationRound, "Prior storage slots must replay into one learner and preserve the last open round")
@@ -284,7 +287,7 @@ struct OverlayRuntimeTests {
         try history.append([started], checkpoint: checkpoint)
 
         let open = { try EventStore(path: path) }
-        let restored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil)
+        let restored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil, paceFoundations: false)
         restored.capturing = true
         restored.resumeDrillTiming()
         try expect(restored.alwaysShowOutlines && restored.visibleHint == "PHAEU" && restored.run.assistance == .full,
@@ -292,7 +295,7 @@ struct OverlayRuntimeTests {
         restored.alwaysShowOutlines = false
         try expect(restored.visibleHint == nil && restored.run.assistance == .full,
                    "Unchecking should hide the outline without erasing assistance")
-        let reopened = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil)
+        let reopened = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil, paceFoundations: false)
         reopened.capturing = true
         reopened.resumeDrillTiming()
         try expect(!reopened.alwaysShowOutlines && reopened.visibleHint == nil, "The setting should persist across launches")
@@ -301,6 +304,48 @@ struct OverlayRuntimeTests {
         let events = try history.events(student: id)
         try expect(events.filter { $0.kind == .hintRevealed && $0.assistance == .full }.count == 2,
                    "Automatic and requested hints should retain their evidence across relaunch")
+
+        let beginner = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil)
+        beginner.capturing = true
+        beginner.resumeDrillTiming()
+        try expect(beginner.run.current?.definition?.foundationStage == .letters,
+                   "A restored word beyond a beginner’s level should give way to single keys")
+        let shifted = try history.events(student: id)
+        try expect(shifted.contains { $0.kind == .promptSkipped && $0.exerciseID == exercise.id },
+                   "Stepping back should preserve the old prompt and record the change")
+    }
+
+    @MainActor
+    private static func testTypedStrokeEcho(defaults: UserDefaults, folder: URL) throws {
+        let path = folder.appendingPathComponent("typed-echo.sqlite3").path
+        let history = try EventStore(path: path)
+        let open = { try EventStore(path: path) }
+        let file = folder.appendingPathComponent("echo.tsv")
+        try Data("first\tET\nsecond\tHR\nthird\tET\nfourth\tET\n".utf8).write(to: file)
+        var now = 100.0
+        let session = PracticeSession(defaults: defaults, openHistory: open,
+                                      libraryURL: folder.appendingPathComponent("echo-library.json"), monotonicTime: { now })
+        try session.importExercises(from: file)
+        session.capturing = true
+        session.startLibraryPractice(setID: session.library.imports[0].id)
+        let et = StenoNotation.parse("ET")!
+        let hr = StenoNotation.parse("HR")!
+        session.accept(et, origin: .typedOutline)
+        now += 0.20
+        session.accept(et, origin: .typedOutline)
+        try expect(session.run.attempts == 1 && session.run.missedStroke == nil,
+                   "A fast typed echo must not count against the next prompt")
+        now += 0.6
+        session.accept(et, origin: .typedOutline)
+        try expect(session.run.attempts == 2 && session.run.missedStroke == "ET",
+                   "A later deliberate wrong answer must still be recorded")
+        session.accept(hr, origin: .typedOutline)
+        session.accept(et, origin: .ploverHID)
+        session.accept(et, origin: .typedOutline)
+        try expect(session.run.completed == 4, "A rapid repeat must be accepted when the next prompt expects that stroke")
+        let events = try history.events(student: EventStore.localStudent)
+        try expect(events.filter { $0.kind == .answerSubmitted }.count == 5,
+                   "A swallowed echo must leave no attempt evidence")
     }
 
     private static func testInputAdapters() throws {

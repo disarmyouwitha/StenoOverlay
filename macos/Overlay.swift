@@ -112,12 +112,13 @@ final class PracticeSession: ObservableObject {
     private var practiceEpisodeID: UUID?
     private var recovering = false
     private var clock = PracticeClock()
-    private let trainer = AdaptiveTrainer()
+    private let trainer: AdaptiveTrainer
     private var pendingWrites: [(events: [PracticeEvent], checkpoint: Data?)] = []
 
     init(defaults: UserDefaults = .standard,
          openHistory: @escaping () throws -> EventStore = EventStore.openPracticeHistory,
          libraryURL: URL? = PracticeContent.defaultURL, speech: PracticeSpeech? = nil,
+         paceFoundations: Bool = true,
          monotonicTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.defaults = defaults
         historyID = PracticeCheckpoint.historyID(from: defaults)
@@ -125,6 +126,9 @@ final class PracticeSession: ObservableObject {
         self.libraryURL = libraryURL
         self.speech = speech ?? SystemPracticeSpeech()
         self.monotonicTime = monotonicTime
+        var adaptiveParameters = AdaptiveParameters()
+        adaptiveParameters.paceFoundations = paceFoundations
+        trainer = AdaptiveTrainer(parameters: adaptiveParameters)
         source = StrokeSource(rawValue: defaults.string(forKey: "strokeInputSource") ?? "") ?? .automatic
         logOverride = defaults.url(forKey: "ploverStrokeLog")
         wordLimit = defaults.object(forKey: "drillWordLimit") as? Int ?? 300
@@ -158,6 +162,15 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var receivedTypedOutline = false
     private var lastRelease: TimeInterval = 0
     private static let releaseGap: TimeInterval = 0.03
+    private static let typedEchoWindow: TimeInterval = 0.45
+    private struct CompletedStroke {
+        let stroke: Stroke
+        let origin: InputOrigin
+        let session: UUID
+        let nextPrompt: Int
+        let time: TimeInterval
+    }
+    private var lastCompletedStroke: CompletedStroke?
 
     var canPractice: Bool { capturing && !isPracticePaused }
     var isDictation: Bool { run.current?.definition?.delivery == .localDictation }
@@ -472,7 +485,10 @@ final class PracticeSession: ObservableObject {
     func accept(_ stroke: StenoStroke, origin: InputOrigin, device: String? = nil) {
         if handleDrillShortcut(stroke.outline) { return }
         let keys = stroke.keys.compactMap(StenoPhysicalKey.init(rawValue:))
-        let outline = Outline(strokes: [Stroke(keys: keys)])
+        let canonical = Stroke(keys: keys)
+        let outline = Outline(strokes: [canonical])
+        let target = run.current?.evidenceTarget(translated: false)
+        if mode == .drill, !usesTypedWords, let target, isTypedEcho(canonical, origin: origin, target: target) { return }
         let quality: TimingQuality = origin == .keyboardChord || origin == .ploverHID ? .completedStroke : .unavailable
         let input = InputProvenance(origin: origin, timing: quality, deviceProfile: device)
         if (canSubmitPrompt || canEditText), input.exposesRawStroke, diagnosticDevice != device { diagnosticDevice = device }
@@ -485,13 +501,27 @@ final class PracticeSession: ObservableObject {
         recent.insert(stroke, at: 0)
         if recent.count > 8 { recent.removeLast() }
         if mode == .drill {
-            let target = run.current?.evidenceTarget(translated: false)
+            let completed = run.completed
+            let sessionID = run.id
             if let target, let outline, target.outlines.contains(where: { $0.strokes.count > 1 }) {
                 acceptOutlinePart(stroke.outline, stroke: outline.strokes[0], input: input, target: target)
             } else {
                 submitPracticeAnswer(stroke.outline, outline: outline, input: input)
             }
+            if outline != nil, run.id == sessionID, run.completed > completed {
+                lastCompletedStroke = CompletedStroke(stroke: canonical, origin: origin, session: sessionID,
+                                                      nextPrompt: run.promptIndex, time: uptime)
+            }
         }
+    }
+
+    private func isTypedEcho(_ stroke: Stroke, origin: InputOrigin, target: PracticeTarget) -> Bool {
+        guard let previous = lastCompletedStroke, previous.session == run.id, previous.nextPrompt == run.promptIndex,
+              previous.stroke == stroke, origin == .typedOutline || previous.origin == .typedOutline,
+              (0...Self.typedEchoWindow).contains(uptime - previous.time) else { return false }
+        let partial = run.pendingStrokes?.map(\.stroke) ?? []
+        let expected = target.mode == .alternativeOutlines ? target.outlines : Array(target.outlines.prefix(1))
+        return !expected.contains { $0.strokes.starts(with: partial + [stroke]) }
     }
 
     private func acceptOutlinePart(_ notation: String, stroke: Stroke, input: InputProvenance, target: PracticeTarget) {
@@ -581,6 +611,15 @@ final class PracticeSession: ObservableObject {
         timingActive = true
         practiceEpisodeID = UUID()
         if hasStartedRun {
+            if let prompt = run.current, let exercise = prompt.recommendation?.exercise,
+               !trainer.isWithinFoundationPacing(exercise, from: adaptiveExercises, learner: learner) {
+                let skipped = evidence(.promptSkipped, prompt: prompt)
+                run.skip()
+                chooseAdaptivePrompt(after: nil)
+                persist([skipped] + followingPromptEvents())
+                recovering = false
+                return
+            }
             if !isDictation { clock.resume(at: uptime, recovering: recovering) }
             recovering = false
             let exposed = revealAutomaticOutline()
@@ -763,6 +802,11 @@ final class PracticeSession: ObservableObject {
             chooseAdaptivePrompt(after: submitted)
             events.append(completed)
             events += followingPromptEvents()
+        } else if shouldStepBack(after: submitted, from: prompt, misses: attempt.number) {
+            events.append(evidence(.promptSkipped, prompt: prompt))
+            run.skip()
+            chooseAdaptivePrompt(after: submitted)
+            events += followingPromptEvents()
         } else if let exercise = prompt.definition, hasOptionalHint, run.assistance == .none,
                   trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: attempt.number) {
             run.reveal(.partial)
@@ -780,13 +824,23 @@ final class PracticeSession: ObservableObject {
         return correct
     }
 
-    private func chooseAdaptivePrompt(after latest: PracticeEvent?) {
-        guard var state = run.adaptiveState else { return }
+    private func shouldStepBack(after attempt: PracticeEvent, from prompt: DrillPrompt, misses: Int) -> Bool {
+        guard let exercise = prompt.recommendation?.exercise, misses >= 2 else { return false }
+        return !trainer.isWithinFoundationPacing(exercise, from: adaptiveExercises, learner: projectedLearner(after: attempt))
+    }
+
+    private func projectedLearner(after latest: PracticeEvent?) -> LearnerModel {
         var projected = learner
         for write in pendingWrites {
             for event in write.events where event.affectsLearner { projected.observe(event) }
         }
         if let latest { projected.observe(latest) }
+        return projected
+    }
+
+    private func chooseAdaptivePrompt(after latest: PracticeEvent?) {
+        guard var state = run.adaptiveState else { return }
+        let projected = projectedLearner(after: latest)
         let next = trainer.recommend(from: adaptiveExercises, learner: projected, at: latest?.date ?? Date(), state: &state, device: diagnosticDevice, episode: practiceEpisodeID)
         run.replaceAdaptivePrompt(next.map(DrillPrompt.init(recommendation:)), state: state)
     }
@@ -812,7 +866,7 @@ final class PracticeSession: ObservableObject {
 
     private func handleTypedOutlineEvent(_ event: NSEvent) -> Bool {
         guard source == .automatic || source == .javelin || source == .typedOutlines else { return false }
-        guard source == .typedOutlines || writerStatus.javelinWriters == 0 else { return false }
+        guard source == .typedOutlines || (writerStatus.javelinWriters == 0 && writerStatus.hidWriters == 0) else { return false }
         if event.type == .keyUp { return typedKeysDown.remove(event.keyCode) != nil }
         if typedKeysDown.contains(event.keyCode) { return true }
         guard event.keyCode != UInt16(kVK_Tab), event.keyCode != UInt16(kVK_Escape) else { return false }
@@ -872,6 +926,7 @@ final class PracticeSession: ObservableObject {
         typedSettleTask?.cancel()
         typedSettleTask = nil
         typedStream = TypedOutlineStream()
+        lastCompletedStroke = nil
         typedKeysDown.removeAll()
         recorder = ChordRecorder(lapwing: ploverSettings.usesLapwing)
         chordKeys.removeAll()

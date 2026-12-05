@@ -148,6 +148,9 @@ public struct DictionaryResolver: Sendable {
                                                      hints: personal.hints, difficulty: max(item.difficulty, personal.difficulty),
                                                      utility: item.utility, dictionaryRevision: personal.dictionaryRevision)
                     adapted.transferEligible = personal.transferEligible
+                    if personal.target.outlines.allSatisfy({ $0.strokes.count == 1 && $0.strokes[0].keys.count >= 3 }) {
+                        adapted.foundationStage = item.foundationStage
+                    }
                     result.append(adapted)
                     continue
                 }
