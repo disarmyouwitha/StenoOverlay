@@ -1,7 +1,7 @@
 import Foundation
 
 public enum InputOrigin: String, Codable, Sendable {
-    case keyboardChord, ploverHID, javelinTape, ploverLog, typedOutline, translatedText
+    case keyboardChord, ploverHID, javelinTape, ploverLog, typedOutline, translatedText, stenoSquidTelemetry
 }
 
 public enum TimingQuality: String, Codable, Sendable {
@@ -21,7 +21,7 @@ public struct InputProvenance: Codable, Equatable, Sendable {
 
     public var exposesRawStroke: Bool {
         switch origin {
-        case .keyboardChord, .ploverHID, .javelinTape, .ploverLog: return true
+        case .keyboardChord, .ploverHID, .javelinTape, .ploverLog, .stenoSquidTelemetry: return true
         case .typedOutline, .translatedText: return false
         }
     }
@@ -102,6 +102,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var activeDuration: TimeInterval? = nil
     public var firstStroke: TimeInterval? = nil
     public var interstroke: [TimeInterval]? = nil
+    public var writerChordTrace: WriterChordTrace? = nil
     public var directlyMeasuredStrokeSeconds: TimeInterval? = nil
     public var deliveryDuration: TimeInterval? = nil
     public var input: InputProvenance? = nil

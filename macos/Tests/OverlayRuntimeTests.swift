@@ -38,6 +38,7 @@ struct OverlayRuntimeTests {
         var uptime = 100.0
         let speech = TestPracticeSpeech()
 
+        try testWriterTelemetry(defaults: defaults, folder: folder)
         try testTypedStrokeEcho(defaults: defaults, folder: folder)
         try testOutlineCheckbox(defaults: defaults, folder: folder)
         defaults.set(false, forKey: "adaptiveAlwaysShowOutlines")
@@ -346,6 +347,31 @@ struct OverlayRuntimeTests {
         let events = try history.events(student: EventStore.localStudent)
         try expect(events.filter { $0.kind == .answerSubmitted }.count == 5,
                    "A swallowed echo must leave no attempt evidence")
+    }
+
+    @MainActor
+    private static func testWriterTelemetry(defaults: UserDefaults, folder: URL) throws {
+        let path = folder.appendingPathComponent("writer-telemetry.sqlite3").path
+        let history = try EventStore(path: path)
+        let session = PracticeSession(defaults: defaults, openHistory: { try EventStore(path: path) }, libraryURL: nil)
+        session.drill = .bothHands
+        session.capturing = true
+        session.resumeDrillTiming()
+        let prompt = session.run.current!
+        let edges = [
+            WriterKeyEdge(sequence: 0, milliseconds: 500, keyIndex: 0, pressed: true),
+            WriterKeyEdge(sequence: 1, milliseconds: 520, keyIndex: 0, pressed: false)
+        ]
+        let trace = WriterChordTrace(stream: 32, sequence: 2, milliseconds: 520, edges: edges, complete: true)
+        session.accept(StenoNotation.parse(prompt.outline)!, origin: .stenoSquidTelemetry, device: "Test writer", trace: trace)
+
+        let stored = try history.events(student: EventStore.localStudent, session: session.run.id)
+        let received = stored.first { $0.kind == .strokeReceived }
+        let answer = stored.first { $0.kind == .answerSubmitted }
+        try expect(received?.writerChordTrace == trace && answer?.writerChordTrace == trace,
+                   "Raw, device-timestamped edges must survive SQLite replay")
+        try expect(answer?.correct == true && answer?.elapsed == nil && answer?.input?.origin == .stenoSquidTelemetry,
+                   "A valid raw chord can be graded without treating USB polling time as recall latency")
     }
 
     private static func testInputAdapters() throws {

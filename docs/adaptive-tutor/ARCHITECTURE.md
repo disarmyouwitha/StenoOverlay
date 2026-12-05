@@ -31,3 +31,6 @@ After a successful raw isolation probe, recurring key omissions can lead to a pa
 Successful contrast pairs open unhinted transfer checks on words the tutor has never shown. Every accepted outline must contain the same tested chord pattern. The active local dictionary can replace a bundled outline or suppress a shadowed entry. Replaying old prompts and attempts prevents previously shown words from being counted as fresh. A delayed check requires an independently successful first check and enough time since the most recent exposure.
 
 A missed independent transfer can open a matching Lapwing concept with its outline and teaching note visible. The presentation records hint exposure. Successful transfer can lead to a sentence containing the same word. Its skill evidence covers the full translated sentence. Familiar constituent keys let the tutor offer an unhinted vocabulary introduction, and established recall earns another independent attempt before automatic help.
+
+
+The opt-in StenoSquid USB source reads complete Javelin paper-tape chords and physical key transitions timestamped by the left controller. It persists edge timings and sequence information alongside graded strokes. Missing edges invalidate the timing trace. Plover is unnecessary for this path, and USB polling delay does not enter the learner's recall latency.

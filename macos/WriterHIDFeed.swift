@@ -6,6 +6,7 @@ final class WriterHIDFeed {
     struct Options: Equatable {
         let ploverHID: Bool
         let javelin: Bool
+        let telemetry: Bool
         let lapwing: Bool
     }
 
@@ -13,6 +14,7 @@ final class WriterHIDFeed {
         var hidWriters = 0
         var javelinWriters = 0
         var waitingJavelin = 0
+        var telemetryWriters = 0
         var unavailableJavelin = 0
         var accessFailed = false
     }
@@ -41,11 +43,27 @@ final class WriterHIDFeed {
         var hid: PloverHIDDecoder?
         var console: JavelinConsoleDecoder?
         var subscription = Subscription.pending
+        var telemetryStream: UInt32?
+        var telemetryDecoder: StenoSquidTelemetryDecoder?
+        var lastTelemetryResponse: TimeInterval = 0
+        var awaitingTelemetrySince: TimeInterval?
+        var telemetryPolling: Task<Void, Never>?
 
-        init(device: IOHIDDevice, interface: Interface, lapwing: Bool) {
+        func renewTelemetry(at time: TimeInterval) {
+            let stream = UInt32.random(in: 1...UInt32.max)
+            telemetryStream = stream
+            telemetryDecoder = StenoSquidTelemetryDecoder(stream: stream)
+            lastTelemetryResponse = time
+            awaitingTelemetrySince = nil
+            subscription = .pending
+        }
+
+        init(device: IOHIDDevice, interface: Interface, lapwing: Bool, telemetry: Bool) {
             self.device = device
             if interface == .ploverHID {
                 hid = PloverHIDDecoder(lapwing: lapwing)
+            } else if telemetry {
+                renewTelemetry(at: ProcessInfo.processInfo.systemUptime)
             } else {
                 console = JavelinConsoleDecoder(channel: String(format: "c%02d", Int.random(in: 10...98)))
             }
@@ -56,13 +74,25 @@ final class WriterHIDFeed {
                   let length = IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int,
                   let bytes = JavelinConsoleDecoder.report(for: command, channel: console.channel, length: length)
             else { return false }
-            return bytes.withUnsafeBufferPointer {
+            return sendReport(bytes)
+        }
+
+        @discardableResult func sendReport(_ bytes: [UInt8]) -> Bool {
+            bytes.withUnsafeBufferPointer {
                 IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, $0.baseAddress!, $0.count) == kIOReturnSuccess
+            }
+        }
+
+        func stopTelemetry() {
+            telemetryPolling?.cancel()
+            telemetryPolling = nil
+            if let telemetryStream {
+                sendReport(StenoSquidTelemetryDecoder.request(stream: telemetryStream, stop: true))
             }
         }
     }
 
-    var onStroke: ((StenoStroke, InputOrigin, String?) -> Void)?
+    var onStroke: ((StenoStroke, InputOrigin, String?, WriterChordTrace?) -> Void)?
     var onStatus: ((Status) -> Void)?
     private var manager: IOHIDManager?
     private var options: Options?
@@ -75,7 +105,7 @@ final class WriterHIDFeed {
         self.options = options
 
         let matching = Interface.descriptors.compactMap { kind, page, usage -> [String: Int]? in
-            guard kind == .ploverHID ? options.ploverHID : options.javelin else { return nil }
+            guard kind == .ploverHID ? options.ploverHID : (options.javelin || options.telemetry) else { return nil }
             return [kIOHIDDeviceUsagePageKey: page, kIOHIDDeviceUsageKey: usage]
         }
         guard !matching.isEmpty else { return }
@@ -115,6 +145,7 @@ final class WriterHIDFeed {
     func stop() {
         if let manager {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+            for writer in writers.values { writer.stopTelemetry() }
             for writer in writers.values where writer.console != nil && writer.subscription != .unavailable {
                 writer.send("disable_events paper_tape")
             }
@@ -128,19 +159,42 @@ final class WriterHIDFeed {
 
     private func attach(_ device: IOHIDDevice) {
         guard let options, let interface = Interface.detect(device) else { return }
-        guard interface == .ploverHID ? options.ploverHID : options.javelin else { return }
+        guard interface == .ploverHID ? options.ploverHID : (options.javelin || options.telemetry) else { return }
+        if options.telemetry {
+            guard (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String)?.lowercased() == "usb",
+                  (IOHIDDeviceGetProperty(device, kIOHIDMaxOutputReportSizeKey as CFString) as? Int) == StenoSquidTelemetryDecoder.reportBytes
+            else { return }
+        }
         let id = ObjectIdentifier(device)
         guard writers[id] == nil else { return }
-        let writer = Writer(device: device, interface: interface, lapwing: options.lapwing)
+        let writer = Writer(device: device, interface: interface, lapwing: options.lapwing, telemetry: options.telemetry)
         writers[id] = writer
-        if interface == .javelin && !writer.send("enable_events paper_tape") {
+        if options.telemetry {
+            writer.telemetryPolling = Task { [weak self, weak writer] in
+                while !Task.isCancelled {
+                    guard let writer else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now - writer.lastTelemetryResponse >= 0.8 {
+                        writer.renewTelemetry(at: now)
+                        self?.publishStatus()
+                    }
+                    if let stream = writer.telemetryStream,
+                       writer.awaitingTelemetrySince.map({ now - $0 >= 0.2 }) ?? true {
+                        // Keep the shared USB console free for other traffic if replies stall.
+                        writer.awaitingTelemetrySince = now
+                        writer.sendReport(StenoSquidTelemetryDecoder.request(stream: stream))
+                    }
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+            }
+        } else if interface == .javelin && !writer.send("enable_events paper_tape") {
             writer.subscription = .unavailable
         }
         publishStatus()
     }
 
     private func detach(_ device: IOHIDDevice) {
-        writers.removeValue(forKey: ObjectIdentifier(device))
+        writers.removeValue(forKey: ObjectIdentifier(device))?.telemetryPolling?.cancel()
         publishStatus()
     }
 
@@ -148,10 +202,27 @@ final class WriterHIDFeed {
         guard let writer = writers[ObjectIdentifier(device)] else { return }
         let profile = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String
         if writer.hid != nil {
-            if let stroke = writer.hid?.receive(reportID: reportID, bytes: bytes) { onStroke?(stroke, .ploverHID, profile) }
+            if let stroke = writer.hid?.receive(reportID: reportID, bytes: bytes) { onStroke?(stroke, .ploverHID, profile, nil) }
             return
         }
         guard reportID == 0 else { return }
+        if writer.telemetryDecoder != nil {
+            guard let chords = writer.telemetryDecoder?.receive(bytes) else { return }
+            writer.lastTelemetryResponse = ProcessInfo.processInfo.systemUptime
+            writer.awaitingTelemetrySince = nil
+            if writer.subscription != .active {
+                writer.subscription = .active
+                publishStatus()
+            }
+            for chord in chords {
+                let keys = StenoPhysicalKey.allCases.filter { chord.mask & $0.bit != 0 }
+                guard !keys.isEmpty else { continue }
+                let stroke = Stroke(keys: keys)
+                onStroke?(StenoStroke(outline: stroke.notation(), keys: Set(keys.map(\.rawValue))),
+                          .stenoSquidTelemetry, profile ?? "StenoSquid USB", chord.trace)
+            }
+            return
+        }
         for event in writer.console?.receive(bytes) ?? [] {
             switch event {
             case .subscribed:
@@ -161,7 +232,7 @@ final class WriterHIDFeed {
                 writer.subscription = .unavailable
                 publishStatus()
             case .stroke(let stroke):
-                if writer.subscription == .active { onStroke?(stroke, .javelinTape, profile) }
+                if writer.subscription == .active { onStroke?(stroke, .javelinTape, profile, nil) }
             }
         }
     }
@@ -171,6 +242,8 @@ final class WriterHIDFeed {
         for writer in writers.values {
             if writer.hid != nil {
                 status.hidWriters += 1
+            } else if writer.telemetryDecoder != nil {
+                if writer.subscription == .active { status.telemetryWriters += 1 }
             } else {
                 switch writer.subscription {
                 case .pending: status.waitingJavelin += 1

@@ -13,6 +13,7 @@ enum StrokeSource: String, CaseIterable {
     case keyboard = "Keyboard"
     case plover = "Plover"
     case javelin = "Javelin tape"
+    case stenoSquidTelemetry = "StenoSquid USB"
     case typedOutlines = "Typed outlines"
     case ploverHID = "Plover HID"
 
@@ -34,6 +35,7 @@ final class PracticeSession: ObservableObject {
             guard source != oldValue else { return }
             pauseDrillTiming()
             diagnosticDevice = nil
+            lastWriterTrace = nil
             defaults.set(source.rawValue, forKey: "strokeInputSource")
             receivedTypedOutline = false
             resetChord()
@@ -56,11 +58,12 @@ final class PracticeSession: ObservableObject {
     @Published private(set) var configuringPlover = false
     @Published private(set) var ploverError: String?
     @Published private(set) var writerStatus = WriterHIDFeed.Status()
+    @Published private(set) var lastWriterTrace: WriterChordTrace?
     private lazy var writerFeed: WriterHIDFeed = {
         let feed = WriterHIDFeed()
-        feed.onStroke = { [weak self] stroke, origin, device in
+        feed.onStroke = { [weak self] stroke, origin, device, trace in
             guard let self, self.capturing, self.mode != .text else { return }
-            self.accept(stroke, origin: origin, device: device)
+            self.accept(stroke, origin: origin, device: device, trace: trace)
         }
         feed.onStatus = { [weak self] status in
             if self?.writerStatus != status { self?.writerStatus = status }
@@ -213,8 +216,9 @@ final class PracticeSession: ObservableObject {
         guard mode != .text, capturing, mode != .drill || !isPracticePaused else { return nil }
         let hid = source == .automatic || source == .ploverHID
         let javelin = source == .automatic || source == .javelin
-        guard hid || javelin else { return nil }
-        return WriterHIDFeed.Options(ploverHID: hid, javelin: javelin, lapwing: ploverSettings.usesLapwing)
+        let telemetry = source == .stenoSquidTelemetry
+        guard hid || javelin || telemetry else { return nil }
+        return WriterHIDFeed.Options(ploverHID: hid, javelin: javelin, telemetry: telemetry, lapwing: ploverSettings.usesLapwing)
     }
 
     var logURL: URL { logOverride ?? ploverSettings.logURL }
@@ -482,7 +486,8 @@ final class PracticeSession: ObservableObject {
         dictationStatus = .awaitingPlayback
     }
 
-    func accept(_ stroke: StenoStroke, origin: InputOrigin, device: String? = nil) {
+    func accept(_ stroke: StenoStroke, origin: InputOrigin, device: String? = nil, trace: WriterChordTrace? = nil) {
+        if let trace { lastWriterTrace = trace }
         if handleDrillShortcut(stroke.outline) { return }
         let keys = stroke.keys.compactMap(StenoPhysicalKey.init(rawValue:))
         let canonical = Stroke(keys: keys)
@@ -494,7 +499,7 @@ final class PracticeSession: ObservableObject {
         if (canSubmitPrompt || canEditText), input.exposesRawStroke, diagnosticDevice != device { diagnosticDevice = device }
         if usesTypedWords {
             if canEditText, timingActive, run.current != nil {
-                persist([strokeEvidence(stroke.outline, outline: outline, input: input)])
+                persist([strokeEvidence(stroke.outline, outline: outline, input: input, trace: trace)])
             }
             return
         }
@@ -504,9 +509,9 @@ final class PracticeSession: ObservableObject {
             let completed = run.completed
             let sessionID = run.id
             if let target, let outline, target.outlines.contains(where: { $0.strokes.count > 1 }) {
-                acceptOutlinePart(stroke.outline, stroke: outline.strokes[0], input: input, target: target)
+                acceptOutlinePart(stroke.outline, stroke: outline.strokes[0], input: input, target: target, trace: trace)
             } else {
-                submitPracticeAnswer(stroke.outline, outline: outline, input: input)
+                submitPracticeAnswer(stroke.outline, outline: outline, input: input, writerTrace: trace)
             }
             if outline != nil, run.id == sessionID, run.completed > completed {
                 lastCompletedStroke = CompletedStroke(stroke: canonical, origin: origin, session: sessionID,
@@ -524,7 +529,7 @@ final class PracticeSession: ObservableObject {
         return !expected.contains { $0.strokes.starts(with: partial + [stroke]) }
     }
 
-    private func acceptOutlinePart(_ notation: String, stroke: Stroke, input: InputProvenance, target: PracticeTarget) {
+    private func acceptOutlinePart(_ notation: String, stroke: Stroke, input: InputProvenance, target: PracticeTarget, trace: WriterChordTrace?) {
         guard canSubmitPrompt, timingActive else { return }
         var parts = run.pendingStrokes ?? []
         if let previous = parts.last, previous.input.origin != input.origin || previous.input.deviceProfile != input.deviceProfile {
@@ -535,7 +540,7 @@ final class PracticeSession: ObservableObject {
         let now = uptime
         let duration = clock.interact(at: now)
         let elapsed = input.timing == .completedStroke ? clock.elapsed(at: now) : nil
-        var observation = strokeEvidence(notation, outline: Outline(strokes: [stroke]), input: input)
+        var observation = strokeEvidence(notation, outline: Outline(strokes: [stroke]), input: input, trace: trace)
         observation.activeDuration = duration
         observation.elapsed = elapsed
         if input.timing == .completedStroke, elapsed == nil {
@@ -681,11 +686,14 @@ final class PracticeSession: ObservableObject {
         return event
     }
 
-    private func strokeEvidence(_ answer: String, outline: Outline?, input: InputProvenance) -> PracticeEvent {
+    private func strokeEvidence(_ answer: String, outline: Outline?, input: InputProvenance,
+                                trace: WriterChordTrace? = nil) -> PracticeEvent {
         var stroke = evidence(.strokeReceived, prompt: run.current)
         stroke.submittedNotation = answer
         stroke.outline = outline
         stroke.input = input
+        if trace != nil { stroke.inputSystem = "StenoSquid onboard Javelin" }
+        stroke.writerChordTrace = trace
         stroke.attemptNumber = run.nextAttemptNumber
         return stroke
     }
@@ -753,7 +761,8 @@ final class PracticeSession: ObservableObject {
 
     @discardableResult private func submitPracticeAnswer(
         _ answer: String, outline: Outline? = nil, input: InputProvenance, submittedText: String? = nil,
-        recordedStroke: PracticeEvent? = nil, strokesAlreadyRecorded: Bool = false, outlineTiming: OutlineTiming? = nil
+        recordedStroke: PracticeEvent? = nil, strokesAlreadyRecorded: Bool = false, outlineTiming: OutlineTiming? = nil,
+        writerTrace: WriterChordTrace? = nil
     ) -> Bool {
         guard canSubmitPrompt, mode == .drill, timingActive, let prompt = run.current else { return false }
         let target = prompt.evidenceTarget(translated: usesTypedWords)
@@ -767,7 +776,7 @@ final class PracticeSession: ObservableObject {
         if let recordedStroke {
             events.append(recordedStroke)
         } else if outline != nil && !strokesAlreadyRecorded {
-            events.append(strokeEvidence(answer, outline: outline, input: input))
+            events.append(strokeEvidence(answer, outline: outline, input: input, trace: writerTrace))
         }
         var submitted = evidence(.answerSubmitted, prompt: prompt)
         var provenance = input
@@ -780,7 +789,11 @@ final class PracticeSession: ObservableObject {
         submitted.elapsed = elapsed
         submitted.activeDuration = duration
         submitted.input = provenance
+        if writerTrace != nil || recordedStroke?.writerChordTrace != nil {
+            submitted.inputSystem = "StenoSquid onboard Javelin"
+        }
         submitted.outline = outline
+        submitted.writerChordTrace = writerTrace
         submitted.submittedNotation = outline == nil ? nil : answer
         submitted.text = submittedText
         if provenance.timing == .completedStroke, attempt.firstTry { submitted.firstStroke = outlineTiming?.first ?? elapsed }
@@ -1211,6 +1224,13 @@ struct PracticeView: View {
         }
         if writers.waitingJavelin > 0 { return "Connecting to the Javelin paper tape…" }
         switch session.source {
+        case .stenoSquidTelemetry:
+            if session.writerStatus.telemetryWriters == 0 { return "Waiting for StenoSquid telemetry over USB…" }
+            if let trace = session.lastWriterTrace {
+                if let spread = trace.pressSpreadMilliseconds { return "StenoSquid USB · \(spread) ms key spread" }
+                return "StenoSquid USB · Incomplete key timing"
+            }
+            return "StenoSquid USB telemetry ready"
         case .ploverHID: return "Connect a writer in Plover HID mode."
         case .javelin: return "Connect a Javelin writer with paper tape support."
         case .typedOutlines: return "Write a literal steno outline."
