@@ -94,7 +94,7 @@ final class PracticeSession: ObservableObject {
     private let libraryURL: URL?
     private var librarySetID: String?
     private var personalDictionary = DictionaryResolver(dictionaries: [])
-    private var adaptiveDictionaryExercises: [ExerciseDefinition] = []
+    private var adaptiveExercises = AdaptiveCatalog.exercises
     private let defaults: UserDefaults
     private let openHistory: () throws -> EventStore
     private let monotonicTime: () -> TimeInterval
@@ -314,11 +314,9 @@ final class PracticeSession: ObservableObject {
 
     private func applyLibrary(_ changed: PracticeLibrary) {
         personalDictionary = DictionaryResolver(dictionaries: changed.dictionaries)
-        adaptiveDictionaryExercises = personalDictionary.exercises(limit: 200, maximumStrokes: 3)
+        adaptiveExercises = personalDictionary.overlayVocabulary(AdaptiveCatalog.exercises, extraLimit: 200, maximumStrokes: 3)
         library = changed
     }
-
-    private var adaptiveExercises: [ExerciseDefinition] { AdaptiveCatalog.exercises + adaptiveDictionaryExercises }
 
     private func makeRun() -> DrillRun {
         if drill == .library {
@@ -592,6 +590,7 @@ final class PracticeSession: ObservableObject {
                                   exerciseID: definition?.id ?? (exercise ?? drill).evidenceID)
         event.exerciseVersion = definition?.version ?? 1
         event.contrast = definition?.contrast
+        event.transfer = definition?.transfer
         event.practiceEpisodeID = practiceEpisodeID
         if kind == .promptPresented, let recommendation = prompt?.recommendation {
             event.recommendationReason = recommendation.reason
@@ -623,7 +622,7 @@ final class PracticeSession: ObservableObject {
     private func loadHistory() throws -> EventStore {
         let store = try openHistory()
         var rebuilt = LearnerModel()
-        try store.replay(learningOnly: true) { rebuilt.observe($0) }
+        try store.replay { rebuilt.observe($0) }
         learner = rebuilt
         history = store
         return store
@@ -720,7 +719,7 @@ final class PracticeSession: ObservableObject {
         }
         events.append(submitted)
 
-        if attempt.firstTry, prompt.definition?.contrast == nil, var state = run.adaptiveState {
+        if attempt.firstTry, prompt.definition?.contrast == nil, prompt.definition?.transfer == nil, var state = run.adaptiveState {
             let comfortable = learner.parameters.comfortableSeconds(for: target)
             state.observe(correct: correct, assistance: submitted.assistance ?? .none, elapsed: elapsed,
                           comfortableSeconds: comfortable, parameters: trainer.parameters)
@@ -752,10 +751,10 @@ final class PracticeSession: ObservableObject {
         guard var state = run.adaptiveState else { return }
         var projected = learner
         for write in pendingWrites {
-            for event in write.events where event.kind == .answerSubmitted { projected.observe(event) }
+            for event in write.events where event.affectsLearner { projected.observe(event) }
         }
         if let latest { projected.observe(latest) }
-        let next = trainer.recommend(from: adaptiveExercises, learner: projected, at: latest?.date ?? Date(), state: &state, device: diagnosticDevice)
+        let next = trainer.recommend(from: adaptiveExercises, learner: projected, at: latest?.date ?? Date(), state: &state, device: diagnosticDevice, episode: practiceEpisodeID)
         run.replaceAdaptivePrompt(next.map(DrillPrompt.init(recommendation:)), state: state)
     }
 

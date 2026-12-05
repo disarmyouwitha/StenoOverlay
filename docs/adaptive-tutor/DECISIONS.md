@@ -15,3 +15,6 @@
 - Dictation uses the selected local macOS speech voice and explicitly starts playback on request. Replaying an already delivered prompt is assisted exposure. Speech time and response time remain separate. No fixed WPM target is applied.
 - Use separate active-episode and durable-session identifiers. This lets the learner recognize delayed recall across interruptions without resetting a continuous drill.
 - StenoOverlay serves one person. Prior storage slots contribute to the same learner, with the last-used checkpoint and legacy aggregates intact. Retain SQLite backup and JSON export. Remove profile creation and switching.
+
+- A transfer prompt measures whether the learner can apply a practised chord pattern to new vocabulary. If a valid local alternative avoids the pattern, choose a different word. Give that alternative ordinary vocabulary credit when applicable.
+- The transfer retest uses the active dictionary revision, an unassisted first result and the existing 20-hour interval measured from the learner's latest exposure.

@@ -1,0 +1,100 @@
+import Foundation
+import XCTest
+@testable import StenoCore
+
+final class WordTransferTests: XCTestCase {
+    private let contrast = ChordContrast(key: .rightT, base: .a, comparison: Outline("A")!, focus: Outline("AT")!, role: .comparison)
+    private let now = Date(timeIntervalSince1970: 1_000)
+    private let episode = UUID()
+    private let trainer = AdaptiveTrainer()
+    private let theory = LapwingTheory(bundledOutlines: ["cat": "KAT", "pat": "PAT", "sat": "SAT", "hat": "HAT"])
+
+    func testTransferRequiresBothChordsAndUnexposedDictionaryCompatibleWord() throws {
+        var learner = LearnerModel()
+        let pool = theory.vocabularyExercises(for: ["cat", "pat", "sat", "hat"], maximumStrokes: 1)
+        observeContrast(contrast, in: &learner)
+        XCTAssertNil(recommend(learner: learner, from: pool))
+        observeContrast(contrast.matchedRole, in: &learner)
+        var shown = PracticeEvent(studentID: "local", sessionID: UUID(), kind: .promptPresented, exerciseID: "prior.cat")
+        shown.date = now
+        shown.target = pool[0].target
+        learner.observe(shown)
+        let local = try PloverDictionary(name: "personal", json: Data(#"{"PAT":"other","PA":"pat","SAT":"sat","SATS":"sat"}"#.utf8))
+        let resolver = DictionaryResolver(dictionaries: [local])
+        let withDictionary = resolver.overlayVocabulary(pool, extraLimit: 0, maximumStrokes: 2)
+        let next = try XCTUnwrap(recommend(learner: learner, from: withDictionary))
+        XCTAssertEqual(next.reason, .wordTransfer)
+        XCTAssertEqual(next.exercise.cue, "sat")
+        XCTAssertFalse(next.showInitialHint)
+        XCTAssertEqual(next.exercise.dictionaryRevision, resolver.revision)
+        XCTAssertEqual(next.exercise.target.outlines, [Outline("SAT")!, Outline("SATS")!])
+    }
+
+    func testDelayedTransferRequiresUnassistedSuccessAndTimeSinceLastExposure() throws {
+        var learner = LearnerModel()
+        observeContrast(contrast, in: &learner)
+        observeContrast(contrast.matchedRole, in: &learner)
+        let pool = theory.vocabularyExercises(for: ["cat"], maximumStrokes: 1)
+        let first = try XCTUnwrap(recommend(learner: learner, from: pool))
+        var attempt = answer(first.exercise, at: now, episode: episode)
+        attempt.assistance = .full
+        learner.observe(attempt)
+        let tomorrow = now.addingTimeInterval(86_400)
+        XCTAssertNil(recommend(learner: learner, from: pool, date: tomorrow, episode: UUID()))
+
+        learner.observe(answer(first.exercise, at: now.addingTimeInterval(10), episode: episode))
+        XCTAssertNil(recommend(learner: learner, from: pool, date: tomorrow, episode: episode))
+        var exposed = PracticeEvent(studentID: "local", sessionID: UUID(), kind: .hintRevealed, exerciseID: "word.cat")
+        exposed.date = tomorrow
+        exposed.target = pool[0].target
+        learner.observe(exposed)
+        XCTAssertNil(recommend(learner: learner, from: pool, date: tomorrow.addingTimeInterval(10), episode: UUID()))
+        let later = tomorrow.addingTimeInterval(86_400)
+        let returnEpisode = UUID()
+        let retest = try XCTUnwrap(recommend(learner: learner, from: pool, date: later, episode: returnEpisode))
+        XCTAssertEqual(retest.reason, .delayedTransfer)
+        XCTAssertFalse(retest.showInitialHint)
+        learner.observe(answer(retest.exercise, at: later, episode: returnEpisode))
+        XCTAssertEqual(learner.skills[retest.exercise.transfer!.skillID]?.retentionState, .delayedSuccess)
+        XCTAssertNil(recommend(learner: learner, from: pool, date: later.addingTimeInterval(86_400), episode: UUID()))
+    }
+
+    func testShadowedBundledWordIsWithheldWhenLocalMappingIsContextual() throws {
+        let pool = theory.vocabularyExercises(for: ["cat", "pat"], maximumStrokes: 1)
+        let local = try PloverDictionary(name: "personal", json: Data(#"{"KAT":"{^cat}","PAT":"pet"}"#.utf8))
+        let resolver = DictionaryResolver(dictionaries: [local])
+        XCTAssertTrue(resolver.overlayVocabulary(pool, extraLimit: 0, maximumStrokes: 2).isEmpty)
+    }
+
+    private func recommend(learner: LearnerModel, from pool: [ExerciseDefinition], date: Date? = nil,
+                           episode: UUID? = nil) -> AdaptiveRecommendation? {
+        var state = AdaptiveState(seed: 13)
+        for _ in 0..<5 {
+            let next = trainer.recommend(from: pool, learner: learner, at: date ?? now, state: &state, episode: episode)
+            if next?.exercise.transfer != nil { return next }
+        }
+        return nil
+    }
+
+    private func observeContrast(_ pair: ChordContrast, in learner: inout LearnerModel) {
+        let diagnosis = KeyDiagnostic(key: .rightT, omissions: 4, opportunities: 6, priority: 0.3)
+        let exercise = pair.recommendation(observation: diagnosis, substitution: nil).exercise
+        learner.observe(answer(exercise, at: now, episode: episode))
+    }
+
+    private func answer(_ exercise: ExerciseDefinition, at date: Date, episode: UUID) -> PracticeEvent {
+        var event = PracticeEvent(studentID: "local", sessionID: UUID(), kind: .answerSubmitted, exerciseID: exercise.id)
+        event.date = date
+        event.practiceEpisodeID = episode
+        event.target = exercise.target
+        event.contrast = exercise.contrast
+        event.transfer = exercise.transfer
+        event.outline = exercise.target.outlines.first
+        event.input = InputProvenance(origin: .ploverHID, timing: .completedStroke)
+        event.correct = true
+        event.attemptNumber = 1
+        event.assistance = Assistance.none
+        event.skillIDs = exercise.skills.map(\.id)
+        return event
+    }
+}

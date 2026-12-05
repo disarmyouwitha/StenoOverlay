@@ -62,6 +62,7 @@ public struct DictionaryResolver: Sendable {
     public let conflictingOutlines: Int
     public let contextDependentOutlines: Int
     private let reverse: [String: ResolvedLexeme]
+    private let claimed: Set<Outline>
 
     /// Dictionaries are ordered highest priority first. A high-priority formatting command
     /// still shadows the same outline in lower dictionaries.
@@ -85,6 +86,7 @@ public struct DictionaryResolver: Sendable {
                 }
             }
         }
+        self.claimed = claimed
         conflictingOutlines = conflicts.count
         var indexed: [String: [(outline: Outline, text: String, priority: Int)]] = [:]
         var contextual = 0
@@ -125,18 +127,59 @@ public struct DictionaryResolver: Sendable {
         let sorted = reverse.keys.sorted { lhs, rhs in
             lhs.count == rhs.count ? lhs < rhs : lhs.count < rhs.count
         }
-        return sorted.lazy.compactMap { key -> ExerciseDefinition? in
-            guard let item = reverse[key], item.text.count <= 140 else { return nil }
-            let accepted = item.outlines.filter { $0.strokes.count <= maximumStrokes }.prefix(30)
-            guard let first = accepted.first else { return nil }
-            let phrase = key.contains(" ")
-            let domain: SkillDomain = phrase ? .connectedWriting : .word
-            let skill = SkillDefinition(id: (phrase ? "phrase:" : "word:") + key, label: item.text, domain: domain)
-            return ExerciseDefinition(id: "personal:" + key, cue: item.text,
-                                      target: PracticeTarget(mode: .alternativeOutlines, text: item.text, outlines: Array(accepted)),
-                                      skills: [skill], source: "Personal Plover dictionaries", hints: .introduceOutline,
-                                      difficulty: phrase || first.strokes.count > 1 ? 4 : 3, utility: 0.6,
-                                      dictionaryRevision: revision)
+        return sorted.lazy.compactMap { key in
+            reverse[key].flatMap { self.exercise(for: $0, maximumStrokes: maximumStrokes) }
         }.prefix(limit).map { $0 }
+    }
+
+    /// Uses the active personal definition when one exists. A shadowed bundled
+    /// outline is unavailable until the local library supplies a verified target.
+    public func overlayVocabulary(_ bundled: [ExerciseDefinition], extraLimit: Int, maximumStrokes: Int) -> [ExerciseDefinition] {
+        var used = Set<String>()
+        var result: [ExerciseDefinition] = []
+        for item in bundled {
+            if let word = WordTransfer.wordKey(item.target.text), item.theoryID != nil {
+                if let local = lookup(word) {
+                    guard let personal = exercise(for: local, maximumStrokes: maximumStrokes),
+                          used.insert(personal.id).inserted else { continue }
+                    // Retain the bundled frequency and tier when replacing the target.
+                    var adapted = ExerciseDefinition(id: personal.id, version: personal.version, cue: personal.cue,
+                                                     target: personal.target, skills: personal.skills, source: personal.source,
+                                                     hints: personal.hints, difficulty: max(item.difficulty, personal.difficulty),
+                                                     utility: item.utility, dictionaryRevision: personal.dictionaryRevision)
+                    adapted.transferEligible = personal.transferEligible
+                    result.append(adapted)
+                    continue
+                }
+                if item.target.outlines.contains(where: shadows) { continue }
+            }
+            if used.insert(item.id).inserted { result.append(item) }
+        }
+        result += exercises(limit: extraLimit, maximumStrokes: maximumStrokes).filter { used.insert($0.id).inserted }
+        return result
+    }
+
+    private func shadows(_ outline: Outline) -> Bool {
+        if claimed.contains(outline) { return true }
+        return outline.strokes.count > 1 && outline.strokes.contains { stroke in
+            Outline(strokes: [stroke]).map(claimed.contains) ?? false
+        }
+    }
+
+    private func exercise(for item: ResolvedLexeme, maximumStrokes: Int) -> ExerciseDefinition? {
+        guard item.text.count <= 140 else { return nil }
+        let key = item.text.lowercased()
+        let usable = item.outlines.filter { $0.strokes.count <= maximumStrokes }.prefix(30)
+        guard let first = usable.first else { return nil }
+        let phrase = key.contains(" ")
+        let domain: SkillDomain = phrase ? .connectedWriting : .word
+        let skill = SkillDefinition(id: (phrase ? "phrase:" : "word:") + key, label: item.text, domain: domain)
+        var exercise = ExerciseDefinition(id: "personal:" + key, cue: item.text,
+                                  target: PracticeTarget(mode: .alternativeOutlines, text: item.text, outlines: Array(usable)),
+                                  skills: [skill], source: "Personal Plover dictionaries", hints: .introduceOutline,
+                                  difficulty: phrase || first.strokes.count > 1 ? 4 : 3, utility: 0.6,
+                                  dictionaryRevision: revision)
+        exercise.transferEligible = usable.count == item.outlines.count
+        return exercise
     }
 }

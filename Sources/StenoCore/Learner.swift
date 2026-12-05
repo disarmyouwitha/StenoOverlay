@@ -277,6 +277,14 @@ public struct LearnerModel: Equatable, Sendable {
     public private(set) var contextErrors: [String: MotorErrors] = [:]
     public private(set) var deviceErrors: [String: MotorErrors] = [:]
     public private(set) var metrics = PracticeMetrics()
+    struct ObservedTransfer: Equatable, Sendable {
+        let contrast: ChordContrast
+        var result = TransferResult()
+    }
+
+    private(set) var wordExposures: [String: Date] = [:]
+    private(set) var observedContrasts: [String: ChordContrast] = [:]
+    private(set) var transferResults: [String: ObservedTransfer] = [:]
     public private(set) var firstAttempts = 0
     public private(set) var firstTrySuccesses = 0
     private struct MotorSample: Equatable, Sendable {
@@ -294,6 +302,11 @@ public struct LearnerModel: Equatable, Sendable {
     /// Consume in event-store replay order. The store deduplicates by event UUID before replay.
     public mutating func observe(_ event: PracticeEvent) {
         metrics.observe(event)
+        if [.promptPresented, .answerSubmitted, .hintRevealed].contains(event.kind),
+           let word = WordTransfer.wordKey(event.target?.text),
+           wordExposures[word].map({ $0 < event.date }) ?? true {
+            wordExposures[word] = event.date
+        }
         guard event.kind == .answerSubmitted, let correct = event.correct,
               let input = event.input, let target = event.target, target.mode != .freeWriting,
               let assistance = event.assistance else { return }
@@ -322,6 +335,13 @@ public struct LearnerModel: Equatable, Sendable {
             }
         }
         guard event.firstAttempt else { return }
+        if rawMotorTask, let contrast = event.contrast {
+            observedContrasts[contrast.groupID] = contrast.role == .focus ? contrast.matchedRole : contrast
+        }
+        if let transfer = event.transfer, event.outline != nil, input.origin != .translatedText {
+            transferResults[transfer.skillID, default: ObservedTransfer(contrast: transfer.contrast)]
+                .result.observe(observation, stage: transfer.stage, minimumDelay: parameters.delayedRecallSeconds)
+        }
         for skill in Set(event.skillIDs) {
             var history = skills[skill, default: SkillHistory()]
             update(&history, observation: observation, target: target, outlineMatched: event.outline != nil,

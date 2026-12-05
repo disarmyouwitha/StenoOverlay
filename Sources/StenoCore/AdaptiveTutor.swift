@@ -32,6 +32,8 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public var dictionaryRevision: String? = nil
     public var delivery: ExerciseDelivery? = nil
     public var contrast: ChordContrast? = nil
+    public var transfer: WordTransfer? = nil
+    public var transferEligible: Bool? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
                 skills: [SkillDefinition], source: String, selection: ExerciseSelectionPolicy = .adaptivePool,
@@ -70,7 +72,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 2
+    public var version = 3
     public var weaknessWeight = 0.30
     public var reviewWeight = 0.25
     public var utilityWeight = 0.20
@@ -78,6 +80,7 @@ public struct AdaptiveParameters: Codable, Equatable, Sendable {
     public var noveltyWeight = 0.10
     public var shortlist = 12
     public var cooldown = 3
+    public var dailyTransferAttempts = 2
     public var failedIntervening = 3
     public var assistedIntervening = 5
     public var hesitantIntervening = 8
@@ -129,7 +132,7 @@ public struct ReviewScheduler: Sendable {
 }
 
 public enum RecommendationReason: String, Codable, Sendable {
-    case keyOmission, keyContrast, dueReview, weakSkill, fluency, newMaterial, reinforcement
+    case keyOmission, keyContrast, wordTransfer, delayedTransfer, dueReview, weakSkill, fluency, newMaterial, reinforcement
 }
 
 public struct AdaptiveRecommendation: Codable, Equatable, Sendable {
@@ -229,7 +232,13 @@ public struct AdaptiveTrainer: Sendable {
     }
 
     public func recommend(from exercises: [ExerciseDefinition], learner: LearnerModel, at date: Date,
-                          state: inout AdaptiveState, device: String? = nil) -> AdaptiveRecommendation? {
+                          state: inout AdaptiveState, device: String? = nil, episode: UUID? = nil) -> AdaptiveRecommendation? {
+        if state.pendingContrast == nil, state.rotation == 4,
+           let transfer = learner.transferRecommendation(from: exercises, at: date, episode: episode, device: device,
+                                                         excludingRecent: state.selectedIDs, attemptLimit: parameters.dailyTransferAttempts) {
+            state.selected(transfer.exercise.id, cooldown: parameters.cooldown)
+            return transfer
+        }
         if let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
         let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics(device: device).map {
             (SkillDefinition.key($0.key).id, $0)

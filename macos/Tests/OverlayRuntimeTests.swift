@@ -230,6 +230,21 @@ struct OverlayRuntimeTests {
         try expect(contrastRoles == [.comparison, .focus], "The runtime should present a matched pair after correct isolation")
         let savedRoles = try history.events(student: id).compactMap { $0.kind == .answerSubmitted ? $0.contrast?.role : nil }
         try expect(Set(savedRoles) == [.comparison, .focus], "History should distinguish the two contrast roles")
+        var testedNewWord = false
+        for _ in 0..<12 {
+            guard let next = session.run.current?.recommendation, let expected = next.exercise.target.outlines.first else { break }
+            if let lesson = next.exercise.transfer, lesson.contrast.key == .rightT {
+                testedNewWord = lesson.stage == .newWord && session.visibleHint == nil
+            }
+            for stroke in expected.strokes {
+                session.accept(StenoNotation.parse(stroke.notation())!, origin: .ploverHID, device: "Test diagnostic writer")
+            }
+            if testedNewWord { break }
+        }
+        try expect(testedNewWord, "An unhinted word transfer must follow successful contrast")
+        let transfer = try history.events(student: id).first { $0.kind == .answerSubmitted && $0.transfer != nil }
+        try expect(transfer?.correct == true && transfer?.assistance == Assistance.none,
+                   "The completed transfer must preserve its independent outcome")
         try practiceSet(26, named: "verified-transfer")
         for _ in 0..<26 {
             session.accept(StenoNotation.parse("KAT")!, origin: .ploverHID, device: "Test diagnostic writer")

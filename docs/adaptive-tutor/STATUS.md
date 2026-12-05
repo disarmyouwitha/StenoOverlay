@@ -2,7 +2,7 @@
 
 Baseline was main at `9975d08`. Its universal build passed. There was no pre-existing automated test suite. Physical writer behavior was not measured as part of the baseline.
 
-Last completed phase is Phase 9 on `codex/adaptive-tutor-phase-09`. Phase 8 at `72d986b` established one personal learner. Phase 9 added scoped, paired chords that follow a successful isolation probe.
+Last completed phase is Phase 10 on `codex/adaptive-tutor-phase-10`. Phase 9 at `50a071a` added paired chord probes. Phase 10 checks whether the practiced pattern transfers to unexposed vocabulary and schedules delayed verification.
 
 | Phase | Branch | Commit | Checkpoint |
 | --- | --- | --- | --- |
@@ -19,8 +19,11 @@ Last completed phase is Phase 9 on `codex/adaptive-tutor-phase-09`. Phase 8 at `
 
 | 9 | `codex/adaptive-tutor-phase-09` | branch tip | Same-device isolation and paired contrast with separate outcomes |
 
+| 10 | `codex/adaptive-tutor-phase-10` | branch tip | Dictionary-aware word transfer and delayed verification |
+
 ## Automated validation
 
+- Phase 10 passed 38 SwiftPM tests, the universal macOS build and the native isolation → contrast → unhinted word transfer test. Delayed transfer and dictionary revision behavior use deterministic test clocks.
 - Phase 9 passed 35 SwiftPM tests, the universal macOS build, and the native isolation-to-contrast runtime checkpoint.
 - Phase 8 passed all 33 SwiftPM tests, the universal build and the native runtime test for mixed historical slots, checkpoint reopening and complete export. Existing event rows and backups retain their original IDs.
 - The core checks include schema v1 migration, 8,000-event deterministic replay, WAL backup, rollback and idempotence checks, alternative outlines, timed multistroke evidence and synthetic learners.
