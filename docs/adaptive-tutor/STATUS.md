@@ -2,7 +2,7 @@
 
 Baseline was main at `9975d08`. Its universal build passed. There was no pre-existing automated test suite. Physical writer behavior was not measured as part of the baseline.
 
-Phase 14 keeps the beginner sequence while letting the learner advance on material whose keys they have already used. Repeated first-attempt misses bring back the affected skill without resetting the broader curriculum.
+Phases 14–20 extend the personal tutor from skill-specific progression through the Practice Progress report. In the report, start a suggested exercise directly from a finding.
 
 | Phase | Branch | Commit | Checkpoint |
 | --- | --- | --- | --- |
@@ -26,9 +26,11 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 | 17 | `codex/adaptive-tutor-phase-17` | branch tip | Replayable physical timing baselines and recurring activation order for comparable chords |
 | 18 | `codex/adaptive-tutor-phase-18` | branch tip | Personal response-time baselines and accurate-but-hesitant reinforcement |
 | 19 | `codex/adaptive-tutor-phase-19` | branch tip | Verified Lapwing lessons with independent practice and delayed application |
+| 20 | `codex/adaptive-tutor-phase-20` | branch tip | Actionable bottleneck findings and separate StenoSquid timing observations |
 
 ## Automated validation
 
+- The cumulative Phase 20 SwiftPM suite passed all 52 tests. Coverage includes independent progression, assisted and unassisted responses, repeated contrast checks, malformed telemetry, writer-specific response timing, dictionary-aware theory application, and the sample counts in the bottleneck report. The native runtime verified that a finding opens the exact recommended exercise and saves its rationale.
 - Phase 13 passed all 43 SwiftPM tests, including new-learner progression and a return to single keys after recent letter misses. The native runtime check confirmed the saved-prompt step-back, ignored a fast previous-stroke echo, retained a later wrong answer, and accepted consecutive expected identical strokes.
 - Phase 12 passed all 41 SwiftPM tests. The native test verified that the checkbox shows the full outline on a resumed prompt, preserves assistance when unchecked, remembers the setting, and retains the one-off Hint button.
 - Phase 11 passed all 41 SwiftPM tests, the universal macOS build, and the native isolation → contrast → unhinted word transfer → connected sentence test. Core tests also verified guided theory after a miss and assistance timing for established recall.
@@ -50,4 +52,4 @@ Lapwing lesson explanations are original. The mappings were checked against the 
 
 ## Next action
 
-Build the current phase tip and try a short adaptive run with the owner's normal writer. Omit final `-T` in several exact-outline attempts and follow the resulting probe, contrast and word transfer. Use Practice Progress to check the reasons. Switch focus, relaunch and return after a day to see whether the hands-on sequence and delayed review fit the way you practice.
+In Practice Progress, open an exercise from What to work on and try it with the normal writer. Compare the guidance with how the error feels in actual practice. With StenoSquid connected, check the timing observations over both USB and Bluetooth. Return after a day to see which learned patterns are offered for delayed review.

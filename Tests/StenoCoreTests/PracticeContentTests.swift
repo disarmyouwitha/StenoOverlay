@@ -75,6 +75,7 @@ final class PracticeContentTests: XCTestCase {
         XCTAssertEqual(application.exercise.cue, "sit")
         XCTAssertEqual(application.exercise.theoryApplication?.stage, .unfamiliarWord)
         XCTAssertFalse(application.showInitialHint)
+        XCTAssertTrue(application.explanation.contains("short i"))
         observe(application.exercise, assistance: .none, date: date, episode: episode)
         let tomorrow = date.addingTimeInterval(86_400)
         XCTAssertNil(learner.theoryApplication(from: preferred, at: tomorrow, episode: episode, excludingRecent: []))

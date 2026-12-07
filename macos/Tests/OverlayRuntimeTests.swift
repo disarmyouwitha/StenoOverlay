@@ -226,6 +226,14 @@ struct OverlayRuntimeTests {
         try expect(rationale?.recommendationExplanation?.contains("relevant raw strokes") == true
                     && rationale?.adaptiveParametersVersion == AdaptiveParameters().version,
                    "The prompt evidence must retain the reason and algorithm revision")
+        guard let finding = session.bottlenecks.first(where: { $0.practice.reason == .keyOmission }) else {
+            throw RuntimeFailure(errorDescription: "Practice Progress should expose a grounded correction")
+        }
+        let previous = session.run.id
+        session.openRecommendedPractice(finding.practice)
+        try expect(session.run.id != previous && session.run.current?.recommendation == finding.practice,
+                   "Starting a finding should open the exact exercise with its rationale")
+        session.accept(StenoNotation.parse("-T")!, origin: .ploverHID, device: "Test diagnostic writer")
         var contrastRoles: [ChordContrast.Role: Int] = [:]
         for _ in 0..<20 {
             guard let next = session.run.current?.recommendation, let expected = next.exercise.target.outlines.first else { break }

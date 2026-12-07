@@ -291,14 +291,14 @@ final class PracticeSession: ObservableObject {
 
     func restart() { restart(ending: drill) }
 
-    private func restart(ending previousDrill: PracticeDrill) {
+    private func restart(ending previousDrill: PracticeDrill, startingWith recommendation: AdaptiveRecommendation? = nil) {
         stopDictation()
         if hasStartedRun {
             let events = [evidence(.sessionAbandoned, exercise: previousDrill)]
             hasStartedRun = false
             persist(events)
         }
-        run = makeRun()
+        run = makeRun(startingWith: recommendation)
         roundVersion += 1
         timingActive = false
         recovering = false
@@ -348,7 +348,7 @@ final class PracticeSession: ObservableObject {
         library = changed
     }
 
-    private func makeRun() -> DrillRun {
+    private func makeRun(startingWith recommendation: AdaptiveRecommendation? = nil) -> DrillRun {
         if drill == .library {
             let definitions = library.imports.first(where: { $0.id == librarySetID })?.exercises
                 ?? personalDictionary.exercises(limit: 400, maximumStrokes: 12)
@@ -356,16 +356,21 @@ final class PracticeSession: ObservableObject {
         }
         var newRun = DrillRun(prompts: drill.prompts(wordLimit: wordLimit, roundSize: roundSize, progress: progress))
         if drill == .adaptive {
-            let selection = initialAdaptiveSelection()
+            let selection = initialAdaptiveSelection(startingWith: recommendation)
             newRun.replaceAdaptivePrompt(selection.recommendation.map(DrillPrompt.init(recommendation:)), state: selection.state)
         }
         return newRun
     }
 
-    private func initialAdaptiveSelection() -> (recommendation: AdaptiveRecommendation?, state: AdaptiveState) {
+    private func initialAdaptiveSelection(startingWith requested: AdaptiveRecommendation? = nil)
+        -> (recommendation: AdaptiveRecommendation?, state: AdaptiveState) {
         let exercises = adaptiveExercises
         let difficulty = trainer.startingDifficulty(from: exercises, learner: learner)
         var state = AdaptiveState(seed: UInt64(learner.firstAttempts) &+ 0xd1b54a32d192ed03, initialDifficulty: difficulty)
+        if let requested {
+            state.selected(requested.exercise.id, cooldown: trainer.parameters.cooldown)
+            return (requested, state)
+        }
         let recommendation = trainer.recommend(from: exercises, learner: learner, at: Date(), state: &state, device: diagnosticDevice)
         return (recommendation, state)
     }
@@ -375,8 +380,20 @@ final class PracticeSession: ObservableObject {
         return initialAdaptiveSelection().recommendation
     }
 
-    func openRecommendedPractice() {
-        if drill != .adaptive { drill = .adaptive }
+    var bottlenecks: [PracticeBottleneck] { learner.bottlenecks(from: adaptiveExercises, device: diagnosticDevice) }
+
+    func openRecommendedPractice(_ recommendation: AdaptiveRecommendation? = nil) {
+        if let recommendation {
+            let previous = drill
+            if drill != .adaptive {
+                restoringCheckpoint = true
+                drill = .adaptive
+                restoringCheckpoint = false
+            }
+            restart(ending: previous, startingWith: recommendation)
+        } else if drill != .adaptive {
+            drill = .adaptive
+        }
         mode = .drill
         if isPracticePaused { togglePracticePause() }
     }

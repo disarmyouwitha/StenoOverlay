@@ -65,14 +65,14 @@ extension LearnerModel {
                     exercise.theoryApplication = TheoryApplication(conceptID: skill.id, word: word, example: example,
                                                                    dictionaryRevision: exercise.dictionaryRevision, stage: .delayedCheck)
                     return AdaptiveRecommendation(exercise: exercise, reason: .theoryApplication,
-                                                  explanation: "Recall how you used \\(concept.cue.lowercased()) in this word after time away.",
+                                                  explanation: "Recall how you used \(concept.cue.lowercased()) in this word after time away.",
                                                   showInitialHint: false)
                 }
                 if newApplication == nil, independentlyRecalled, wordExposures[word] == nil {
                     exercise.theoryApplication = TheoryApplication(conceptID: skill.id, word: word, example: example,
                                                                    dictionaryRevision: exercise.dictionaryRevision, stage: .unfamiliarWord)
                     newApplication = AdaptiveRecommendation(exercise: exercise, reason: .theoryApplication,
-                                                            explanation: "You recalled \\(concept.cue.lowercased()) twice. Apply it in a new word.",
+                                                            explanation: "You recalled \(concept.cue.lowercased()) twice. Apply it in a new word.",
                                                             showInitialHint: false)
                 }
             }

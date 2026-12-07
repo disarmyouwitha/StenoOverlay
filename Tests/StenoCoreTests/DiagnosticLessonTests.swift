@@ -33,6 +33,21 @@ final class DiagnosticLessonTests: XCTestCase {
         XCTAssertEqual(leader.exercise.contrast?.groupID, follower.exercise.contrast?.groupID)
     }
 
+    func testBottleneckComparesWordOmissionsWithIsolatedKeyAttempts() throws {
+        var learner = LearnerModel()
+        for _ in 0..<4 {
+            var word = attempt(expected: "KAT", actual: "KA", skill: "word:cat")
+            word.target?.text = "cat"
+            learner.observe(word)
+            learner.observe(attempt(expected: "-T", actual: "-T", skill: "key:-T"))
+        }
+        XCTAssertTrue(learner.bottlenecks(from: pool, device: "other").isEmpty)
+        let finding = try XCTUnwrap(learner.bottlenecks(from: pool, device: device).first)
+        XCTAssertEqual(finding.practice.exercise.id, "key:-T")
+        XCTAssertTrue(finding.finding.contains("4 of 4 relevant word strokes"))
+        XCTAssertTrue(finding.finding.contains("0 of 4 isolated key attempts"))
+    }
+
     func testConfirmedSubstitutionsUseTheObservedContrast() throws {
         var learner = LearnerModel()
         observeMistakes(in: &learner, actual: "KAS")

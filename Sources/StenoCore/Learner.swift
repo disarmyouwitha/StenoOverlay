@@ -295,6 +295,7 @@ public struct LearnerModel: Equatable, Sendable {
     private struct MotorSample: Equatable, Sendable {
         let expected: Outline
         let actual: Outline
+        let isWord: Bool
     }
 
     private var recentMotor: [MotorSample] = []
@@ -338,7 +339,7 @@ public struct LearnerModel: Equatable, Sendable {
             if let device = input.deviceProfile { deviceErrors[device, default: MotorErrors()].add(expected: expected, actual: actual) }
             for skill in Set(event.skillIDs) { contextErrors[skill, default: MotorErrors()].add(expected: expected, actual: actual) }
             if event.firstAttempt {
-                let sample = MotorSample(expected: expected, actual: actual)
+                let sample = MotorSample(expected: expected, actual: actual, isWord: WordTransfer.wordKey(target.text) != nil)
                 let window = max(parameters.recentWindow, 1)
                 Self.append(sample, to: &recentMotor, keeping: window)
                 if let device = input.deviceProfile {
@@ -417,6 +418,20 @@ public struct LearnerModel: Equatable, Sendable {
         var errors = MotorErrors()
         for item in samples { errors.add(expected: item.expected, actual: item.actual) }
         return errors
+    }
+
+    func omissionContexts(for key: StenoPhysicalKey, device: String?) -> (words: KeyErrors?, isolation: KeyErrors?) {
+        let samples = device.map { recentMotorByDevice[$0] ?? [] } ?? recentMotor
+        var words = MotorErrors()
+        var isolation = MotorErrors()
+        for sample in samples {
+            if sample.isWord {
+                words.add(expected: sample.expected, actual: sample.actual)
+            } else if sample.expected.strokes == [Stroke(keys: [key])] {
+                isolation.add(expected: sample.expected, actual: sample.actual)
+            }
+        }
+        return (words.keys[key], isolation.keys[key])
     }
 
     public func omissionDiagnostics(minimumOmissions: Int = 2, device: String? = nil) -> [KeyDiagnostic] {

@@ -217,7 +217,7 @@ public struct AdaptiveState: Codable, Sendable {
 
     fileprivate var rotation: Int { selections % 6 }
 
-    fileprivate mutating func selected(_ id: String, cooldown: Int) {
+    mutating func selected(_ id: String, cooldown: Int) {
         selections += 1
         selectedIDs.append(id)
         let overflow = selectedIDs.count - max(1, cooldown)

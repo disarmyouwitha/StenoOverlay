@@ -35,7 +35,7 @@ Adaptive Practice starts with single letters, then short chords such as KA and A
 
 When the tutor sees a recurring raw-stroke omission, it can give you the key by itself, then compare two chords that differ at that key. After a successful contrast it can ask for a word you have yet to practice in StenoOverlay. A miss can lead to a short Lapwing explanation. An independent success can lead to sentence practice or a later recall check.
 
-Open **Steno → Practice Progress…** to see your next recommended exercise, evidence confidence, first-try accuracy and active practice. History is stored locally in `~/Library/Application Support/StenoOverlay/practice.sqlite3`. Run `swift test` for the learning core and `./macos/test-runtime.sh` for automated overlay runtime checks.
+Open **Steno → Practice Progress…** to see first-try accuracy, response times, and patterns in recent practice. Start an exercise from **What to work on**. Complete StenoSquid traces also show press and release timing by writer and chord size. History is stored locally in `~/Library/Application Support/StenoOverlay/practice.sqlite3`. Run `swift test` for the learning core and `./macos/test-runtime.sh` for automated overlay runtime checks.
 
 
 - [Bundled word and pronunciation data](macos/Resources/ATTRIBUTION.txt)
