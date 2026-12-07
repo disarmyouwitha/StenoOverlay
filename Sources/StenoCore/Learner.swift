@@ -277,6 +277,7 @@ public struct LearnerModel: Equatable, Sendable {
     public private(set) var contextErrors: [String: MotorErrors] = [:]
     public private(set) var deviceErrors: [String: MotorErrors] = [:]
     public private(set) var metrics = PracticeMetrics()
+    public private(set) var physicalTiming = PhysicalTimingHistory()
     struct ObservedTransfer: Equatable, Sendable {
         let lesson: WordTransfer
         var contrast: ChordContrast { lesson.contrast }
@@ -304,6 +305,7 @@ public struct LearnerModel: Equatable, Sendable {
     /// Consume in event-store replay order. The store deduplicates by event UUID before replay.
     public mutating func observe(_ event: PracticeEvent) {
         metrics.observe(event)
+        physicalTiming.observe(event)
         if event.kind == .promptPresented,
            event.recommendationReason == .theoryCoaching || event.recommendationReason == .connectedApplication {
             instructionExposures[event.exerciseID] = event.date

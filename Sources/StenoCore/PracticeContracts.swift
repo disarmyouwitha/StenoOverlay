@@ -128,6 +128,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
 
     public var affectsLearner: Bool {
         kind == .answerSubmitted || kind == .promptSkipped || activeDuration != nil
+            || (kind == .strokeReceived && writerChordTrace != nil)
             || (kind == .promptPresented && (recommendationReason == .theoryCoaching || recommendationReason == .connectedApplication))
             || ((kind == .promptPresented || kind == .hintRevealed) && WordTransfer.wordKey(target?.text) != nil)
     }

@@ -14,6 +14,7 @@ public struct WriterChordTrace: Codable, Equatable, Sendable {
     public let milliseconds: UInt32
     public let edges: [WriterKeyEdge]
     public let complete: Bool
+    public var timingContext: WriterTimingContext? = nil
 
     /// Time from the first to last key down on the left controller's clock.
     public var pressSpreadMilliseconds: UInt32? {

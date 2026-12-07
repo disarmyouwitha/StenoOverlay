@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IOKit.hid
 
@@ -44,6 +45,7 @@ final class WriterHIDFeed {
 
         let device: IOHIDDevice
         let telemetryTransport: String?
+        let timingContext: WriterTimingContext?
         var hid: PloverHIDDecoder?
         var console: JavelinConsoleDecoder?
         var subscription = Subscription.pending
@@ -52,6 +54,21 @@ final class WriterHIDFeed {
         var lastTelemetryResponse: TimeInterval = 0
         var awaitingTelemetrySince: TimeInterval?
         var telemetryPolling: Task<Void, Never>?
+
+        private static func timingContext(for device: IOHIDDevice, transport: String) -> WriterTimingContext {
+            let model = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "StenoSquid"
+            let serial = IOHIDDeviceGetProperty(device, kIOHIDSerialNumberKey as CFString) as? String
+            let vendor = IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? Int
+            let product = IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? Int
+            let revision = IOHIDDeviceGetProperty(device, kIOHIDVersionNumberKey as CFString) as? Int
+            var identity: String?
+            if let serial, !serial.isEmpty, let vendor, let product {
+                let bytes = Data("\(vendor):\(product):\(serial)".utf8)
+                identity = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            }
+            return WriterTimingContext(model: model, transport: transport,
+                                              deviceID: identity, reportedRevision: revision)
+        }
 
         func renewTelemetry(at time: TimeInterval) {
             let stream = UInt32.random(in: 1...UInt32.max)
@@ -65,6 +82,7 @@ final class WriterHIDFeed {
         init(device: IOHIDDevice, interface: Interface, lapwing: Bool, telemetryTransport: String?) {
             self.device = device
             self.telemetryTransport = telemetryTransport
+            timingContext = telemetryTransport.map { Self.timingContext(for: device, transport: $0) }
             if interface == .ploverHID {
                 hid = PloverHIDDecoder(lapwing: lapwing)
             } else if telemetryTransport != nil {
@@ -240,8 +258,10 @@ final class WriterHIDFeed {
                 let keys = StenoPhysicalKey.allCases.filter { chord.mask & $0.bit != 0 }
                 guard !keys.isEmpty else { continue }
                 let stroke = Stroke(keys: keys)
+                var trace = chord.trace
+                trace.timingContext = writer.timingContext
                 onStroke?(StenoStroke(outline: stroke.notation(), keys: Set(keys.map(\.rawValue))),
-                          .stenoSquidTelemetry, profile ?? "StenoSquid", chord.trace)
+                          .stenoSquidTelemetry, profile ?? "StenoSquid", trace)
             }
             return
         }

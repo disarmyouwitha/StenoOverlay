@@ -23,6 +23,7 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 | 14 | `codex/adaptive-tutor-phase-14` | branch tip | Skill-specific readiness and targeted foundational correction |
 | 15 | `codex/adaptive-tutor-phase-15` | branch tip | Guided introduction, independent practice, and restored hints after repeated misses |
 | 16 | `codex/adaptive-tutor-phase-16` | branch tip | Repeated same-device contrast checks and guided diagnosis after transfer misses |
+| 17 | `codex/adaptive-tutor-phase-17` | branch tip | Replayable physical timing baselines and recurring activation order for comparable chords |
 
 ## Automated validation
 
@@ -39,7 +40,8 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 ## Remaining validation and scope
 
 - Check visual layout and VoiceOver in the floating panel, focus handoff during real matchmaking, real Plover and Javelin writers, and actual audio playback on the owner's machine.
-- Individual finger timing is unavailable from completed strokes. The local dictionary library does not read or change the writer's active Plover dictionary stack.
+- StenoSquid physical timing comes from device-side edges. Host arrival, split-link latency, scan and debounce effects cannot be isolated with the current data. Records without a confirmed device identity and reported revision are grouped within one practice session and telemetry stream. Plover and ordinary Javelin strokes continue to work without physical timing.
+- The local dictionary library does not read or change the writer's active Plover dictionary stack.
 - Scheduler thresholds are provisional. Simulation does not establish learning outcomes. Extended speed and endurance drills, broader curriculum packs and passive learning remain future work.
 
 ## Next action
