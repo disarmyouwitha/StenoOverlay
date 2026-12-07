@@ -254,32 +254,31 @@ public struct AdaptiveTrainer: Sendable {
         let pacing = parameters.paceFoundations
             ? FoundationPacing.evaluate(exercises: exercises, learner: learner, parameters: parameters) : nil
         let allowsAdvanced = pacing == nil || pacing?.stage == .openPractice
-        if pacing?.stage == .letters { state.pendingContrast = nil }
-        if allowsAdvanced, state.pendingContrast == nil, state.rotation == 2,
+        if state.pendingContrast == nil, state.rotation == 2,
            let coaching = learner.theoryCoaching(from: exercises, excludingRecent: state.selectedIDs, device: device) {
             state.selected(coaching.exercise.id, cooldown: parameters.cooldown)
             return coaching
         }
-        if allowsAdvanced, state.pendingContrast == nil, state.rotation == 5,
+        if state.pendingContrast == nil, state.rotation == 5,
            let sentence = learner.connectedApplication(from: exercises, excludingRecent: state.selectedIDs,
                                                        at: date, maximumAge: parameters.connectedApplicationSeconds) {
             state.selected(sentence.exercise.id, cooldown: parameters.cooldown)
             return sentence
         }
-        if allowsAdvanced, state.pendingContrast == nil, state.rotation == 4,
+        if state.pendingContrast == nil, state.rotation == 4,
            let transfer = learner.transferRecommendation(from: exercises, at: date, episode: episode, device: device,
                                                          excludingRecent: state.selectedIDs, attemptLimit: parameters.dailyTransferAttempts) {
             state.selected(transfer.exercise.id, cooldown: parameters.cooldown)
             return transfer
         }
-        if pacing?.stage != .letters, let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
+        if let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
         let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics(device: device).map {
             (SkillDefinition.key($0.key).id, $0)
         })
         let reviews = ReviewScheduler(parameters: parameters)
         let candidates = exercises.filter { $0.selection == .adaptivePool && (pacing?.allows($0) ?? true) }
         let nearby = candidates.filter { exercise in
-            if !allowsAdvanced { return true }
+            if !allowsAdvanced || pacing?.prepared(exercise) == true { return true }
             if exercise.difficulty <= state.difficulty + 1 { return true }
             // Keep previously practiced material eligible for review when current difficulty falls.
             guard let id = exercise.skills.first?.id, let history = learner.skills[id] else { return false }
@@ -287,14 +286,22 @@ public struct AdaptiveTrainer: Sendable {
             return reviews.state(for: history, comfortableSeconds: comfortable)?
                 .isDue(at: date, opportunity: learner.firstAttempts) == true
         }
+        let corrections = nearby.filter {
+            pacing?.correction(for: $0, parameters: parameters) != nil && !state.selectedIDs.contains($0.id)
+        }
         let frontier = nearby.filter { $0.foundationStage == pacing?.stage }
-        let staged = !allowsAdvanced && !frontier.isEmpty && (state.rotation.isMultiple(of: 2) || pacing?.struggling == true)
-        let playable = staged ? frontier : (nearby.isEmpty ? candidates : nearby)
+        let staged = !allowsAdvanced && !frontier.isEmpty && state.rotation.isMultiple(of: 2)
+        let playable: [ExerciseDefinition]
+        if state.rotation == 0, !corrections.isEmpty {
+            playable = corrections
+        } else {
+            playable = staged ? frontier : (nearby.isEmpty ? candidates : nearby)
+        }
         let fresh = playable.filter { !state.selectedIDs.contains($0.id) }
         let available = fresh.isEmpty ? playable : fresh
         let difficulty = state.difficulty
         var ranked: [Candidate] = available.map { exercise in
-            score(exercise, learner: learner, diagnostics: diagnostics, reviews: reviews, at: date, difficulty: difficulty)
+            score(exercise, learner: learner, diagnostics: diagnostics, reviews: reviews, at: date, difficulty: difficulty, pacing: pacing)
         }
         ranked.sort { lhs, rhs in
             if lhs.score == rhs.score { return lhs.exercise.id < rhs.exercise.id }
@@ -306,7 +313,10 @@ public struct AdaptiveTrainer: Sendable {
         switch state.rotation {
         case 1: focused = ranked.filter { $0.reason == .keyOmission }
         case 3: focused = ranked.filter { $0.due }
-        case 5: focused = ranked.filter { $0.novel }
+        case 5:
+            let prepared = ranked.filter { $0.novel && pacing?.prepared($0.exercise) == true }
+            let vocabulary = prepared.filter { $0.exercise.target.text != nil }
+            focused = vocabulary.isEmpty ? (prepared.isEmpty ? ranked.filter(\.novel) : prepared) : vocabulary
         default: focused = []
         }
         let pool = Array((focused.isEmpty ? ranked : focused).prefix(max(1, parameters.shortlist)))
@@ -319,9 +329,8 @@ public struct AdaptiveTrainer: Sendable {
             if ticket < 0 { break }
         }
         state.selected(choice.exercise.id, cooldown: parameters.cooldown)
-        let guidance = !allowsAdvanced && choice.reason != .keyOmission ? pacing?.guidance : nil
-        return AdaptiveRecommendation(exercise: choice.exercise, reason: guidance == nil ? choice.reason : .foundationPractice,
-                                      explanation: guidance ?? choice.explanation,
+        return AdaptiveRecommendation(exercise: choice.exercise, reason: choice.reason,
+                                      explanation: choice.explanation,
                                       showInitialHint: choice.novel && choice.exercise.hints == .introduceOutline
                                           && !readyForIndependentIntroduction(choice.exercise, learner: learner))
     }
@@ -358,7 +367,7 @@ public struct AdaptiveTrainer: Sendable {
     }
 
     private func score(_ exercise: ExerciseDefinition, learner: LearnerModel, diagnostics: [String: KeyDiagnostic],
-                       reviews: ReviewScheduler, at date: Date, difficulty: Int) -> Candidate {
+                       reviews: ReviewScheduler, at date: Date, difficulty: Int, pacing: FoundationPacing?) -> Candidate {
         let skill = exercise.skills.first
         let history = skill.flatMap { learner.skills[$0.id] } ?? SkillHistory()
         let motor = history.estimate(.motor)
@@ -387,6 +396,9 @@ public struct AdaptiveTrainer: Sendable {
         if let diagnosis {
             reason = .keyOmission
             explanation = "Try \(diagnosis.key.rawValue) in isolation. \(diagnosis.omissions) of the last \(diagnosis.opportunities) relevant raw strokes omitted it."
+        } else if let correction = pacing?.correction(for: exercise, parameters: parameters) {
+            reason = .foundationPractice
+            explanation = correction
         } else if due {
             reason = .dueReview
             explanation = "Time to review \(exercise.cue). The last attempt was \(reviewDescription(review?.trigger))."
@@ -399,14 +411,19 @@ public struct AdaptiveTrainer: Sendable {
             explanation = "Practice \(exercise.cue) again to build speed. Recent correct responses took longer than usual practice targets."
         } else if novel {
             reason = .newMaterial
-            explanation = "Try \(exercise.cue) to build an initial practice history."
+            explanation = pacing?.prepared(exercise) == true
+                ? "Try \(exercise.cue). You’ve already used the individual keys in its outline."
+                : "Try \(exercise.cue) to build an initial practice history."
         } else {
             reason = .reinforcement
             explanation = estimate.count < settings.minimumEvidence
                 ? "Try \(exercise.cue) again. There are only a few independent observations so far."
                 : "Revisit \(exercise.cue) while rotating through other skills."
         }
-        return Candidate(exercise: exercise, score: rawScore * adjust, due: due, novel: novel, reason: reason,
+        let familiarKey = exercise.foundationStage == .letters && !due && diagnosis == nil && !isWeak
+            && history.latest.suffix(3).count == 3 && history.latest.suffix(3).allSatisfy(\.correct)
+        return Candidate(exercise: exercise, score: rawScore * adjust * (familiarKey ? 0.15 : 1),
+                         due: due, novel: novel, reason: reason,
                          explanation: explanation)
     }
 

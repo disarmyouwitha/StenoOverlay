@@ -2,7 +2,7 @@
 
 Baseline was main at `9975d08`. Its universal build passed. There was no pre-existing automated test suite. Physical writer behavior was not measured as part of the baseline.
 
-Last completed phase is Phase 13 on `codex/adaptive-tutor-phase-13`. Adaptive Practice now gates harder content on recent foundational performance and guards against quick typed-outline echoes.
+Phase 14 keeps the beginner sequence while letting the learner advance on material whose keys they have already used. Repeated first-attempt misses bring back the affected skill without resetting the broader curriculum.
 
 | Phase | Branch | Commit | Checkpoint |
 | --- | --- | --- | --- |
@@ -20,6 +20,7 @@ Last completed phase is Phase 13 on `codex/adaptive-tutor-phase-13`. Adaptive Pr
 | 11 | `codex/adaptive-tutor-phase-11` | branch tip | Targeted theory instruction, connected application and adaptive assistance |
 | 12 | `codex/adaptive-tutor-phase-12` | branch tip | Persistent full-outline checkbox with recorded assistance |
 | 13 | `codex/adaptive-tutor-phase-13` | branch tip | Beginner progression and typed-echo protection |
+| 14 | `codex/adaptive-tutor-phase-14` | branch tip | Skill-specific readiness and targeted foundational correction |
 
 ## Automated validation
 
