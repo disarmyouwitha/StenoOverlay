@@ -56,6 +56,23 @@ extension LearnerModel {
 }
 
 extension AdaptiveTrainer {
+    func adaptiveAssistance(for exercise: ExerciseDefinition, learner: LearnerModel) -> String? {
+        guard exercise.hints == .introduceOutline, exercise.target.requiresRecall, !exercise.target.outlines.isEmpty else { return nil }
+        let history = exercise.skills.first.flatMap { learner.skills[$0.id] } ?? SkillHistory()
+        guard let last = history.latest.last else {
+            return readyForIndependentIntroduction(exercise, learner: learner)
+                ? nil : "Use the outline to learn \(exercise.cue)."
+        }
+        if last.correct { return nil }
+        let recent = history.latest.suffix(2)
+        if recent.count == 2 && recent.allSatisfy({ !$0.correct && $0.assistance == .none }) {
+            return "Review the outline for \(exercise.cue) after two recent unassisted misses."
+        }
+        let hasWrittenOutline = history.estimate(.recognition).lastSuccess != nil
+            || history.estimate(.recall).lastSuccess != nil || history.estimate(.motor).lastSuccess != nil
+        return !hasWrittenOutline && last.assistance != .none ? "Try writing \(exercise.cue) with the outline again." : nil
+    }
+
     func readyForIndependentIntroduction(_ exercise: ExerciseDefinition, learner: LearnerModel) -> Bool {
         guard exercise.target.text != nil, let prerequisites = exercise.skills.first?.prerequisites,
               !prerequisites.isEmpty else { return false }

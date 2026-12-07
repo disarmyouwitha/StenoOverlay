@@ -289,11 +289,15 @@ struct OverlayRuntimeTests {
         try history.append([started], checkpoint: checkpoint)
 
         let open = { try EventStore(path: path) }
+        defaults.removeObject(forKey: "adaptiveAlwaysShowOutlines")
         let restored = PracticeSession(defaults: defaults, openHistory: open, libraryURL: nil, paceFoundations: false)
         restored.capturing = true
         restored.resumeDrillTiming()
-        try expect(restored.alwaysShowOutlines && restored.visibleHint == "PHAEU" && restored.run.assistance == .full,
-                   "On by default, the checkbox should show the complete outline on the resumed prompt")
+        try expect(!restored.alwaysShowOutlines && restored.run.assistance == .partial,
+                   "Adaptive assistance should be the default and restore partial exposure")
+        restored.alwaysShowOutlines = true
+        try expect(restored.visibleHint == "PHAEU" && restored.run.assistance == .full,
+                   "The manual override should show and record the complete outline")
         restored.alwaysShowOutlines = false
         try expect(restored.visibleHint == nil && restored.run.assistance == .full,
                    "Unchecking should hide the outline without erasing assistance")

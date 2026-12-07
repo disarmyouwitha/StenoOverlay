@@ -29,7 +29,7 @@ Run `./macos/build.sh` from the project directory to rebuild the app with Xcode 
 
 On a fresh profile the overlay opens in **Drill → Adaptive Practice**. Click the overlay to practice, and use **Pause**, **Resume**, **Skip**, or **Hint** when available. Switching focus pauses timing automatically. The open session returns when you relaunch. To use a navigation stroke in a lesson, turn off **Steno shortcuts** in the drill settings menu.
 
-**Always show outlines** is checked by default in Adaptive Practice. Leave it checked to copy complete word outlines. Uncheck it when you want to work from memory and use **Hint** for individual prompts.
+Adaptive Practice shows outlines to introduce unfamiliar material and restores help after repeated misses. Use **Hint** for the full outline on an individual prompt, or turn on **Always show outlines** to keep full outlines visible.
 
 Adaptive Practice starts with single letters, then short chords such as KA and AT, then short words such as cat, rat, and hat. If recent first tries at an earlier step drop, the tutor brings that step back and holds the harder material.
 

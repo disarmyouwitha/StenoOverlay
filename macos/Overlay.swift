@@ -51,7 +51,7 @@ final class PracticeSession: ObservableObject {
     @Published var logOverride: URL? {
         didSet { defaults.set(logOverride, forKey: "ploverStrokeLog") }
     }
-    @Published var alwaysShowOutlines = true {
+    @Published var alwaysShowOutlines = false {
         didSet {
             defaults.set(alwaysShowOutlines, forKey: "adaptiveAlwaysShowOutlines")
             if revealAutomaticOutline() { persist([evidence(.hintRevealed, prompt: run.current)]) }
@@ -142,7 +142,7 @@ final class PracticeSession: ObservableObject {
         logOverride = defaults.url(forKey: "ploverStrokeLog")
         wordLimit = defaults.object(forKey: "drillWordLimit") as? Int ?? 300
         roundSize = defaults.object(forKey: "drillRoundSize") as? Int ?? 20
-        alwaysShowOutlines = defaults.object(forKey: "adaptiveAlwaysShowOutlines") as? Bool ?? true
+        alwaysShowOutlines = defaults.object(forKey: "adaptiveAlwaysShowOutlines") as? Bool ?? false
         shortcutsEnabled = defaults.object(forKey: "practiceShortcutsEnabled") as? Bool ?? true
         progress = PracticeProgress.load(defaults: defaults, studentID: historyID)
         do {
@@ -826,10 +826,16 @@ final class PracticeSession: ObservableObject {
             run.skip()
             chooseAdaptivePrompt(after: submitted)
             events += followingPromptEvents()
-        } else if let exercise = prompt.definition, hasOptionalHint, run.assistance == .none,
-                  trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: attempt.number) {
-            run.reveal(.partial)
-            events.append(evidence(.hintRevealed, prompt: prompt))
+        } else if let exercise = prompt.definition, hasOptionalHint, let outline = exercise.target.outlines.first {
+            if run.assistance == .none,
+               trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: attempt.number) {
+                let partialIsFull = outline.strokes.count == 1 && outline.strokes[0].keys.count == 1
+                run.reveal(partialIsFull ? .full : .partial)
+                events.append(evidence(.hintRevealed, prompt: prompt))
+            } else if run.assistance == .partial {
+                run.reveal(.full)
+                events.append(evidence(.hintRevealed, prompt: prompt))
+            }
         }
         persist(events)
         if let word = attempt.prompt.word, drill != .library, !target.isConnectedText {

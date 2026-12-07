@@ -118,6 +118,29 @@ final class WordTransferTests: XCTestCase {
         XCTAssertTrue(trainer.shouldRevealPartialHint(for: exercise, learner: learner, afterMisses: 2))
     }
 
+    func testAssistanceFadesAfterGuidedSuccessAndReturnsAfterIndependentMisses() throws {
+        let exercise = try XCTUnwrap(theory.vocabularyExercises(for: ["cat"], maximumStrokes: 1).first)
+        var learner = LearnerModel()
+        func recommendation() throws -> AdaptiveRecommendation {
+            var state = AdaptiveState(seed: 14)
+            return try XCTUnwrap(trainer.recommend(from: [exercise], learner: learner, at: now, state: &state))
+        }
+
+        XCTAssertTrue(try recommendation().showInitialHint)
+        var guided = answer(exercise, at: now, episode: episode)
+        guided.assistance = .full
+        learner.observe(guided)
+        XCTAssertEqual(learner.skills[exercise.skills[0].id]?.estimate(.recall).count, 0)
+        XCTAssertFalse(try recommendation().showInitialHint)
+        for expectedHint in [false, true] {
+            var miss = answer(exercise, at: now, episode: episode)
+            miss.correct = false
+            miss.outline = Outline("KA")
+            learner.observe(miss)
+            XCTAssertEqual(try recommendation().showInitialHint, expectedHint)
+        }
+    }
+
     func testStrongConstituentSkillsAllowUnhintedIntroduction() throws {
         var learner = LearnerModel()
         let word = try XCTUnwrap(theory.vocabularyExercises(for: ["cat"], maximumStrokes: 1).first)

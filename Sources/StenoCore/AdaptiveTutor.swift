@@ -75,7 +75,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 5
+    public var version = 6
     public var paceFoundations = false
     public var foundationWindow = 12
     public var foundationMinimumAttempts = 8
@@ -329,10 +329,10 @@ public struct AdaptiveTrainer: Sendable {
             if ticket < 0 { break }
         }
         state.selected(choice.exercise.id, cooldown: parameters.cooldown)
+        let guidance = adaptiveAssistance(for: choice.exercise, learner: learner)
         return AdaptiveRecommendation(exercise: choice.exercise, reason: choice.reason,
-                                      explanation: choice.explanation,
-                                      showInitialHint: choice.novel && choice.exercise.hints == .introduceOutline
-                                          && !readyForIndependentIntroduction(choice.exercise, learner: learner))
+                                      explanation: choice.novel ? choice.explanation : (guidance ?? choice.explanation),
+                                      showInitialHint: guidance != nil)
     }
 
     private func contrastRecommendation(learner: LearnerModel, state: inout AdaptiveState,
