@@ -35,6 +35,19 @@ public struct ChordContrast: Codable, Equatable, Sendable {
 }
 
 extension LearnerModel {
+    func hasRepeatedContrastSuccess(_ contrast: ChordContrast, device: String?) -> Bool {
+        let roles = [contrast, contrast.matchedRole].map { role in
+            skills[role.skillID]?.estimate(.motor).recent ?? []
+        }
+        let devices = device.map { [Optional($0)] } ?? Array(Set(roles.flatMap { $0.map(\.deviceProfile) }))
+        return devices.contains { profile in
+            roles.allSatisfy { observations in
+                let recent = observations.filter { $0.deviceProfile == profile }.suffix(2)
+                return recent.count == 2 && recent.allSatisfy { $0.correct && $0.assistance == .none }
+            }
+        }
+    }
+
     func contrasts(device: String?) -> [(pair: ChordContrast, observation: KeyDiagnostic, substitution: StenoPhysicalKey?)] {
         let recent = diagnosticErrors(device: device)
         return omissionDiagnostics(device: device).compactMap { observation in

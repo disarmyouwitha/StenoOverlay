@@ -1,7 +1,7 @@
 import Foundation
 
 public struct WordTransfer: Codable, Equatable, Sendable {
-    public enum Stage: String, Codable, Sendable { case newWord, delayedCheck }
+    public enum Stage: String, Codable, Sendable { case newWord, guidedCheck, delayedCheck }
 
     public let contrast: ChordContrast
     public let stage: Stage
@@ -21,11 +21,17 @@ struct TransferResult: Equatable, Sendable {
     var firstIndependentSuccess: SkillObservation?
     var last: SkillObservation?
     var checkedAfterDelay = false
+    var lastStage: WordTransfer.Stage?
+    var lastIncludedFocusKey = false
 
-    mutating func observe(_ observation: SkillObservation, stage: WordTransfer.Stage, minimumDelay: TimeInterval) {
+    mutating func observe(_ observation: SkillObservation, lesson: WordTransfer, outline: Outline, minimumDelay: TimeInterval) {
+        let stage = lesson.stage
+        let firstExposure = lastStage == nil
         last = observation
+        lastStage = stage
+        lastIncludedFocusKey = outline.strokes.contains { $0.mask & lesson.contrast.key.bit != 0 }
         guard observation.assistance == .none else { return }
-        if stage == .newWord, observation.correct, firstIndependentSuccess == nil {
+        if stage == .newWord, firstExposure, observation.correct {
             firstIndependentSuccess = observation
         }
         if stage == .delayedCheck, let first = firstIndependentSuccess, first.episodeID != observation.episodeID,
@@ -39,14 +45,10 @@ extension LearnerModel {
     func transferRecommendation(from exercises: [ExerciseDefinition], at date: Date,
                                 episode: UUID?, device: String?, excludingRecent ids: [String],
                                 attemptLimit: Int) -> AdaptiveRecommendation? {
-        let mastered = observedContrasts.values.filter { contrast in
-            [contrast, contrast.matchedRole].allSatisfy { role in
-                skills[role.skillID]?.estimate(.motor).recent.last(where: { device == nil || $0.deviceProfile == device })?.correct == true
-            }
-        }.sorted { $0.groupID < $1.groupID }
-        guard !mastered.isEmpty else { return nil }
+        let established = observedContrasts.values.filter { hasRepeatedContrastSuccess($0, device: device) }
+            .sorted { $0.groupID < $1.groupID }
         var novel: AdaptiveRecommendation?
-        for contrast in mastered {
+        for contrast in established {
             let recent = transferResults.values.filter { $0.contrast.groupID == contrast.groupID }.compactMap(\.result.last)
                 .filter { date.timeIntervalSince($0.date) < parameters.delayedRecallSeconds }
             for exercise in exercises {
@@ -73,6 +75,28 @@ extension LearnerModel {
         return novel
     }
 
+    func guidedTransferDiagnostic(from exercises: [ExerciseDefinition], excludingRecent ids: [String],
+                                  device: String?) -> AdaptiveRecommendation? {
+        let misses = transferResults.values.filter { item in
+            guard let last = item.result.last else { return false }
+            return item.result.lastStage == .newWord && !last.correct && last.assistance == .none
+                && firstAttempts - last.opportunity < parameters.recentWindow
+                && (device == nil || last.deviceProfile == device)
+        }.sorted { ($0.result.last?.opportunity ?? 0) > ($1.result.last?.opportunity ?? 0) }
+        for item in misses {
+            let lesson = item.lesson
+            guard !ids.contains(lesson.skillID + ":guidedCheck"),
+                  let exercise = exercises.first(where: {
+                      WordTransfer.wordKey($0.target.text) == lesson.word && $0.dictionaryRevision == lesson.dictionaryRevision
+                          && $0.transferEligible != false && isTransferCandidate($0.target, for: lesson.contrast)
+                  }) else { continue }
+            let guided = WordTransfer(contrast: lesson.contrast, stage: .guidedCheck, word: lesson.word,
+                                      dictionaryRevision: lesson.dictionaryRevision)
+            return makeTransfer(exercise, lesson: guided)
+        }
+        return nil
+    }
+
     private func isTransferCandidate(_ target: PracticeTarget, for contrast: ChordContrast) -> Bool {
         guard target.mode == .exactOutline || target.mode == .alternativeOutlines,
               !target.outlines.isEmpty else { return false }
@@ -90,13 +114,24 @@ extension LearnerModel {
                                        utility: exercise.utility, theoryID: exercise.theoryID,
                                        dictionaryRevision: exercise.dictionaryRevision)
         probe.transfer = lesson
-        let explanation: String
-        if lesson.stage == .newWord {
-            explanation = "You wrote both contrast chords. Try that pattern in a word you haven’t practiced here."
-        } else {
-            explanation = "You used this pattern independently before. Recall the word again after time away."
+        switch lesson.stage {
+        case .newWord:
+            let recoveredWithHelp = transferResults.values.contains {
+                $0.contrast.groupID == lesson.contrast.groupID && $0.result.lastStage == .guidedCheck
+                    && $0.result.last?.correct == true
+            }
+            let explanation = recoveredWithHelp
+                ? "The outline helped on a related word. Try the pattern independently in a new word."
+                : "You wrote both contrast chords correctly more than once. Try the pattern in a new word."
+            return AdaptiveRecommendation(exercise: probe, reason: .wordTransfer, explanation: explanation, showInitialHint: false)
+        case .guidedCheck:
+            return AdaptiveRecommendation(exercise: probe, reason: .guidedDiagnostic,
+                                          explanation: "Try this word with its outline so we can see whether the cue helps.",
+                                          showInitialHint: true)
+        case .delayedCheck:
+            return AdaptiveRecommendation(exercise: probe, reason: .delayedTransfer,
+                                          explanation: "You used this pattern independently before. Recall the word again after time away.",
+                                          showInitialHint: false)
         }
-        return AdaptiveRecommendation(exercise: probe, reason: lesson.stage == .newWord ? .wordTransfer : .delayedTransfer,
-                                      explanation: explanation, showInitialHint: false)
     }
 }

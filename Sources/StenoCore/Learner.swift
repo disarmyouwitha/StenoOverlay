@@ -345,9 +345,9 @@ public struct LearnerModel: Equatable, Sendable {
         if rawMotorTask, let contrast = event.contrast {
             observedContrasts[contrast.groupID] = contrast.role == .focus ? contrast.matchedRole : contrast
         }
-        if let transfer = event.transfer, event.outline != nil, input.origin != .translatedText {
+        if let transfer = event.transfer, let outline = event.outline, input.origin != .translatedText {
             transferResults[transfer.skillID, default: ObservedTransfer(lesson: transfer)]
-                .result.observe(observation, stage: transfer.stage, minimumDelay: parameters.delayedRecallSeconds)
+                .result.observe(observation, lesson: transfer, outline: outline, minimumDelay: parameters.delayedRecallSeconds)
         }
         for skill in Set(event.skillIDs) {
             var history = skills[skill, default: SkillHistory()]

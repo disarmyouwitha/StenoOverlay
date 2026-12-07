@@ -75,7 +75,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 6
+    public var version = 7
     public var paceFoundations = false
     public var foundationWindow = 12
     public var foundationMinimumAttempts = 8
@@ -144,7 +144,7 @@ public struct ReviewScheduler: Sendable {
 }
 
 public enum RecommendationReason: String, Codable, Sendable {
-    case foundationPractice, keyOmission, keyContrast, wordTransfer, delayedTransfer, theoryCoaching, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
+    case foundationPractice, keyOmission, keyContrast, wordTransfer, guidedDiagnostic, delayedTransfer, theoryCoaching, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
 }
 
 public struct AdaptiveRecommendation: Codable, Equatable, Sendable {
@@ -255,7 +255,8 @@ public struct AdaptiveTrainer: Sendable {
             ? FoundationPacing.evaluate(exercises: exercises, learner: learner, parameters: parameters) : nil
         let allowsAdvanced = pacing == nil || pacing?.stage == .openPractice
         if state.pendingContrast == nil, state.rotation == 2,
-           let coaching = learner.theoryCoaching(from: exercises, excludingRecent: state.selectedIDs, device: device) {
+           let coaching = learner.guidedTransferDiagnostic(from: exercises, excludingRecent: state.selectedIDs, device: device)
+                ?? learner.theoryCoaching(from: exercises, excludingRecent: state.selectedIDs, device: device) {
             state.selected(coaching.exercise.id, cooldown: parameters.cooldown)
             return coaching
         }
@@ -346,9 +347,7 @@ public struct AdaptiveTrainer: Sendable {
         for (pair, observation, replacement) in learner.contrasts(device: device) {
             let focus = pair.matchedRole
             guard !state.selectedIDs.contains(pair.skillID), !state.selectedIDs.contains(focus.skillID) else { continue }
-            let focusResults = learner.skills[focus.skillID]?.estimate(.motor).recent
-                .filter { device == nil || $0.deviceProfile == device } ?? []
-            if focusResults.suffix(2).count == 2 && focusResults.suffix(2).allSatisfy(\.correct) { continue }
+            guard !learner.hasRepeatedContrastSuccess(pair, device: device) else { continue }
             state.pendingContrast = focus.recommendation(observation: observation, substitution: replacement)
             let first = pair.recommendation(observation: observation, substitution: replacement)
             state.selected(first.exercise.id, cooldown: parameters.cooldown)

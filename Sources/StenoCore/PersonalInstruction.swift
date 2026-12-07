@@ -4,7 +4,9 @@ extension LearnerModel {
     func theoryCoaching(from exercises: [ExerciseDefinition], excludingRecent ids: [String],
                         device: String?) -> AdaptiveRecommendation? {
         let misses = transferResults.values.compactMap { item -> (WordTransfer, SkillObservation)? in
-            guard let last = item.result.last, !last.correct, last.assistance == .none,
+            guard let last = item.result.last, !last.correct, last.assistance == .full,
+                  item.result.lastStage == .guidedCheck, !item.result.lastIncludedFocusKey,
+                  firstAttempts - last.opportunity < parameters.recentWindow,
                   device == nil || last.deviceProfile == device else { return nil }
             return (item.lesson, last)
         }.sorted { $0.1.opportunity > $1.1.opportunity }
@@ -18,7 +20,7 @@ extension LearnerModel {
                     && !ids.contains(exercise.id) && (instructionExposures[exercise.id].map { $0 < miss.date } ?? true)
             }) else { continue }
             return AdaptiveRecommendation(exercise: concept, reason: .theoryCoaching,
-                                          explanation: "The contrast chords worked, but “\(lesson.word)” was harder. Review how Lapwing builds this sound.",
+                                          explanation: "Even with the outline, “\(lesson.word)” missed \(key.rawValue). Practice how Lapwing builds this sound.",
                                           showInitialHint: true)
         }
         return nil

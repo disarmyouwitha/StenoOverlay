@@ -22,6 +22,7 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 | 13 | `codex/adaptive-tutor-phase-13` | branch tip | Beginner progression and typed-echo protection |
 | 14 | `codex/adaptive-tutor-phase-14` | branch tip | Skill-specific readiness and targeted foundational correction |
 | 15 | `codex/adaptive-tutor-phase-15` | branch tip | Guided introduction, independent practice, and restored hints after repeated misses |
+| 16 | `codex/adaptive-tutor-phase-16` | branch tip | Repeated same-device contrast checks and guided diagnosis after transfer misses |
 
 ## Automated validation
 

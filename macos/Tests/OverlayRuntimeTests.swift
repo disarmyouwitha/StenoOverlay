@@ -226,16 +226,17 @@ struct OverlayRuntimeTests {
         try expect(rationale?.recommendationExplanation?.contains("relevant raw strokes") == true
                     && rationale?.adaptiveParametersVersion == AdaptiveParameters().version,
                    "The prompt evidence must retain the reason and algorithm revision")
-        var contrastRoles = Set<ChordContrast.Role>()
-        for _ in 0..<10 {
+        var contrastRoles: [ChordContrast.Role: Int] = [:]
+        for _ in 0..<20 {
             guard let next = session.run.current?.recommendation, let expected = next.exercise.target.outlines.first else { break }
-            if let contrast = next.exercise.contrast, contrast.key == .rightT { contrastRoles.insert(contrast.role) }
+            if let contrast = next.exercise.contrast, contrast.key == .rightT { contrastRoles[contrast.role, default: 0] += 1 }
             for stroke in expected.strokes {
                 session.accept(StenoNotation.parse(stroke.notation())!, origin: .ploverHID, device: "Test diagnostic writer")
             }
-            if contrastRoles.count == 2 { break }
+            if contrastRoles[.focus] == 2 && contrastRoles[.comparison] == 2 { break }
         }
-        try expect(contrastRoles == [.comparison, .focus], "The runtime should present a matched pair after correct isolation")
+        try expect(contrastRoles[.focus] == 2 && contrastRoles[.comparison] == 2,
+                   "The runtime should verify each member of the matched pair twice")
         let savedRoles = try history.events(student: id).compactMap { $0.kind == .answerSubmitted ? $0.contrast?.role : nil }
         try expect(Set(savedRoles) == [.comparison, .focus], "History should distinguish the two contrast roles")
         var testedNewWord = false
