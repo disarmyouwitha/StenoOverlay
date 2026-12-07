@@ -18,6 +18,48 @@ final class PracticeMetricsTests: XCTestCase {
         XCTAssertNil(clock.interact(at: 66))
     }
 
+    func testPersonalFluencyOnlyComparesAccurateResponsesInTheSameContext() throws {
+        let date = Date(timeIntervalSince1970: 1000)
+        let exercises = LapwingTheory(bundledOutlines: ["cat": "KAT", "dog": "TKOG", "pat": "PAT"])
+            .vocabularyExercises(for: ["cat", "dog", "pat"], maximumStrokes: 1)
+        var learner = LearnerModel()
+        func practice(_ exercise: ExerciseDefinition, seconds: Double, assistance: Assistance = .none,
+                      timing: TimingQuality = .completedStroke, device: String = "writer") {
+            var attempt = PracticeEvent(studentID: "local", sessionID: UUID(), kind: .answerSubmitted, exerciseID: exercise.id)
+            attempt.date = date
+            attempt.target = exercise.target
+            attempt.outline = exercise.target.outlines.first
+            attempt.skillIDs = exercise.skills.map(\.id)
+            attempt.correct = true
+            attempt.attemptNumber = 1
+            attempt.assistance = assistance
+            attempt.elapsed = seconds
+            attempt.input = InputProvenance(origin: .ploverHID, timing: timing, deviceProfile: device)
+            learner.observe(attempt)
+        }
+        for _ in 0..<4 {
+            practice(exercises[1], seconds: 1)
+            practice(exercises[2], seconds: 1.1)
+            practice(exercises[0], seconds: 1.8)
+            practice(exercises[0], seconds: 0.2, assistance: .full)
+            practice(exercises[0], seconds: 0.1, timing: .interrupted)
+            practice(exercises[2], seconds: 9, device: "other")
+        }
+
+        let id = exercises[0].id
+        let report = try XCTUnwrap(learner.fluency.assessments(device: "writer")[id])
+        XCTAssertTrue(report.isHesitant)
+        XCTAssertEqual(report.recent.count, 4)
+        XCTAssertEqual(report.recent.median, 1.8)
+        XCTAssertEqual(report.reference.count, 8)
+        XCTAssertEqual(report.reference.median, 1.05, accuracy: 0.001)
+        XCTAssertNil(learner.fluency.assessments(device: "other")[id])
+        var state = AdaptiveState(seed: 10)
+        let next = AdaptiveTrainer().recommend(from: [exercises[0]], learner: learner, at: date,
+                                               state: &state, device: "writer")
+        XCTAssertEqual(next?.reason, .fluency)
+    }
+
     func testMetricsExcludeHintsAndUnreliableStrokeRates() {
         var metrics = PracticeMetrics()
         var attempt = PracticeEvent(studentID: "local", sessionID: UUID(), kind: .answerSubmitted, exerciseID: "cat")

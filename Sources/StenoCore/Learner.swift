@@ -278,6 +278,7 @@ public struct LearnerModel: Equatable, Sendable {
     public private(set) var deviceErrors: [String: MotorErrors] = [:]
     public private(set) var metrics = PracticeMetrics()
     public private(set) var physicalTiming = PhysicalTimingHistory()
+    public private(set) var fluency = FluencyHistory()
     struct ObservedTransfer: Equatable, Sendable {
         let lesson: WordTransfer
         var contrast: ChordContrast { lesson.contrast }
@@ -306,6 +307,7 @@ public struct LearnerModel: Equatable, Sendable {
     public mutating func observe(_ event: PracticeEvent) {
         metrics.observe(event)
         physicalTiming.observe(event)
+        fluency.observe(event)
         if event.kind == .promptPresented,
            event.recommendationReason == .theoryCoaching || event.recommendationReason == .connectedApplication {
             instructionExposures[event.exerciseID] = event.date

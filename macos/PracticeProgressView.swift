@@ -65,7 +65,8 @@ struct PracticeProgressView: View {
                     .help("Strokes per minute during measured direct-input response intervals.")
             }
             if let latency = metrics.medianRecallSeconds {
-                metric("Recent median recall", "\(latency.formatted(.number.precision(.fractionLength(1)))) s")
+                metric("Recent median unassisted response", "\(latency.formatted(.number.precision(.fractionLength(1)))) s")
+                    .help("Includes time to read, prepare, and submit an answer.")
             }
             metric("Practiced skills", "\(profile.skills.count)")
             metric("Due reviews", "\(dueReviews)")

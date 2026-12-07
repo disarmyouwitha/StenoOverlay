@@ -24,6 +24,7 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 | 15 | `codex/adaptive-tutor-phase-15` | branch tip | Guided introduction, independent practice, and restored hints after repeated misses |
 | 16 | `codex/adaptive-tutor-phase-16` | branch tip | Repeated same-device contrast checks and guided diagnosis after transfer misses |
 | 17 | `codex/adaptive-tutor-phase-17` | branch tip | Replayable physical timing baselines and recurring activation order for comparable chords |
+| 18 | `codex/adaptive-tutor-phase-18` | branch tip | Personal response-time baselines and accurate-but-hesitant reinforcement |
 
 ## Automated validation
 

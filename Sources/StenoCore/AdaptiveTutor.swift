@@ -75,7 +75,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 7
+    public var version = 8
     public var paceFoundations = false
     public var foundationWindow = 12
     public var foundationMinimumAttempts = 8
@@ -301,8 +301,10 @@ public struct AdaptiveTrainer: Sendable {
         let fresh = playable.filter { !state.selectedIDs.contains($0.id) }
         let available = fresh.isEmpty ? playable : fresh
         let difficulty = state.difficulty
+        let fluency = learner.fluency.assessments(device: device)
         var ranked: [Candidate] = available.map { exercise in
-            score(exercise, learner: learner, diagnostics: diagnostics, reviews: reviews, at: date, difficulty: difficulty, pacing: pacing)
+            score(exercise, learner: learner, diagnostics: diagnostics, reviews: reviews, at: date,
+                  difficulty: difficulty, pacing: pacing, fluency: fluency[exercise.id])
         }
         ranked.sort { lhs, rhs in
             if lhs.score == rhs.score { return lhs.exercise.id < rhs.exercise.id }
@@ -366,7 +368,8 @@ public struct AdaptiveTrainer: Sendable {
     }
 
     private func score(_ exercise: ExerciseDefinition, learner: LearnerModel, diagnostics: [String: KeyDiagnostic],
-                       reviews: ReviewScheduler, at date: Date, difficulty: Int, pacing: FoundationPacing?) -> Candidate {
+                       reviews: ReviewScheduler, at date: Date, difficulty: Int, pacing: FoundationPacing?,
+                       fluency: FluencyHistory.Assessment?) -> Candidate {
         let skill = exercise.skills.first
         let history = skill.flatMap { learner.skills[$0.id] } ?? SkillHistory()
         let motor = history.estimate(.motor)
@@ -374,14 +377,17 @@ public struct AdaptiveTrainer: Sendable {
         let recall = history.estimate(.recall)
         let estimate = exercise.target.requiresRecall && recall.count > 0 ? recall : (motor.count > 0 ? motor : recognition)
         let settings = learner.parameters
-        let comfortable = settings.comfortableSeconds(for: exercise.target)
+        let comfortable = fluency?.responseLimit ?? settings.comfortableSeconds(for: exercise.target)
         let review = reviews.state(for: history, comfortableSeconds: comfortable)
         let due = review?.isDue(at: date, opportunity: learner.firstAttempts) ?? false
         let novel = history.firstTryCount == 0
         let isWeak = estimate.standing(settings) == .weak
         let weakness = isWeak ? max(0, 1 - (estimate.accuracy(settings) ?? 1)) : 0
         let diagnosis = skill.flatMap { diagnostics[$0.id] }
-        let slow = comfortable.map { (estimate.medianLatency ?? 0) > $0 } == true && estimate.count >= settings.minimumEvidence
+        let independentTiming = exercise.target.requiresRecall ? recall : motor
+        let provisionalSlow = comfortable.map { (independentTiming.medianLatency ?? 0) > $0 } == true
+            && independentTiming.count >= settings.minimumEvidence
+        let slow = !isWeak && (fluency?.isHesitant ?? provisionalSlow)
         let distance = abs(Double(exercise.difficulty) - Double(difficulty))
         let diagnosticScore = diagnosis.map { min(1, 0.5 + $0.priority) } ?? (slow ? 0.35 : 0)
         let prerequisiteMotor = (skill?.prerequisites ?? []).compactMap { learner.skills[$0]?.estimate(.motor) }
@@ -398,6 +404,9 @@ public struct AdaptiveTrainer: Sendable {
         } else if let correction = pacing?.correction(for: exercise, parameters: parameters) {
             reason = .foundationPractice
             explanation = correction
+        } else if let fluency, fluency.isHesitant, !isWeak {
+            reason = .fluency
+            explanation = "Revisit \(exercise.cue). \(fluency.recent.count) correct unassisted responses took longer than your usual \(fluency.cohort.kind.label)."
         } else if due {
             reason = .dueReview
             explanation = "Time to review \(exercise.cue). The last attempt was \(reviewDescription(review?.trigger))."
@@ -407,7 +416,7 @@ public struct AdaptiveTrainer: Sendable {
             explanation = "Reinforce \(exercise.cue). \(misses) of \(estimate.recent.count) recent first attempts missed."
         } else if slow {
             reason = .fluency
-            explanation = "Practice \(exercise.cue) again to build speed. Recent correct responses took longer than usual practice targets."
+            explanation = "Practice \(exercise.cue) again to build speed. Recent correct responses took longer than the initial practice target."
         } else if novel {
             reason = .newMaterial
             explanation = pacing?.prepared(exercise) == true
