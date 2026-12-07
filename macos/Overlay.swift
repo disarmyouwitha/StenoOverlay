@@ -669,6 +669,7 @@ final class PracticeSession: ObservableObject {
         event.exerciseVersion = definition?.version ?? 1
         event.contrast = definition?.contrast
         event.transfer = definition?.transfer
+        event.theoryApplication = definition?.theoryApplication
         event.connectedPracticeSourceID = definition?.connectedPracticeSourceID
         if kind == .promptPresented || kind == .hintRevealed, run.assistance == .full {
             event.shownInstruction = definition?.instruction

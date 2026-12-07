@@ -36,6 +36,8 @@ public struct ExerciseDefinition: Codable, Equatable, Sendable {
     public var transferEligible: Bool? = nil
     public var instruction: String? = nil
     public var foundationStage: FoundationStage? = nil
+    var theoryExamples: [String: Outline]? = nil
+    public var theoryApplication: TheoryApplication? = nil
     var connectedPracticeSourceID: String? = nil
 
     public init(id: String, version: Int = 1, cue: String, target: PracticeTarget,
@@ -75,7 +77,7 @@ public struct ReviewState: Equatable, Sendable {
 }
 
 public struct AdaptiveParameters: Codable, Equatable, Sendable {
-    public var version = 8
+    public var version = 9
     public var paceFoundations = false
     public var foundationWindow = 12
     public var foundationMinimumAttempts = 8
@@ -144,7 +146,7 @@ public struct ReviewScheduler: Sendable {
 }
 
 public enum RecommendationReason: String, Codable, Sendable {
-    case foundationPractice, keyOmission, keyContrast, wordTransfer, guidedDiagnostic, delayedTransfer, theoryCoaching, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
+    case foundationPractice, keyOmission, keyContrast, wordTransfer, guidedDiagnostic, delayedTransfer, theoryCoaching, theoryApplication, connectedApplication, dueReview, weakSkill, fluency, newMaterial, reinforcement
 }
 
 public struct AdaptiveRecommendation: Codable, Equatable, Sendable {
@@ -271,6 +273,11 @@ public struct AdaptiveTrainer: Sendable {
                                                          excludingRecent: state.selectedIDs, attemptLimit: parameters.dailyTransferAttempts) {
             state.selected(transfer.exercise.id, cooldown: parameters.cooldown)
             return transfer
+        }
+        if state.pendingContrast == nil, state.rotation == 5,
+           let application = learner.theoryApplication(from: exercises, at: date, episode: episode, excludingRecent: state.selectedIDs) {
+            state.selected(application.exercise.id, cooldown: parameters.cooldown)
+            return application
         }
         if let next = contrastRecommendation(learner: learner, state: &state, device: device) { return next }
         let diagnostics = Dictionary(uniqueKeysWithValues: learner.omissionDiagnostics(device: device).map {

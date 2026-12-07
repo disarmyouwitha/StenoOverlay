@@ -9,7 +9,7 @@ enum AdaptiveCatalog {
 
     static let outlines: [ExerciseDefinition] = {
         let ranked = Array(PracticeWords.bundled.ranked.prefix(500))
-        let added = starterWords.filter { !ranked.contains($0) }
+        let added = (starterWords + LapwingTheory.applicationVocabulary).filter { !ranked.contains($0) }
         return theory.vocabularyExercises(for: ranked + added, maximumStrokes: 3).compactMap { exercise in
             guard !exercise.target.outlines.flatMap(\.strokes).contains(where: { DrillShortcut(rawValue: $0.notation()) != nil })
             else { return nil }

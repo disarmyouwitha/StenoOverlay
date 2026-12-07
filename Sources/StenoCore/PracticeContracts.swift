@@ -111,6 +111,7 @@ public struct PracticeEvent: Codable, Equatable, Sendable {
     public var dictionaryRevision: String? = nil
     public var contrast: ChordContrast? = nil
     public var transfer: WordTransfer? = nil
+    public var theoryApplication: TheoryApplication? = nil
     public var shownInstruction: String? = nil
     public var connectedPracticeSourceID: String? = nil
     public var recommendationReason: RecommendationReason? = nil

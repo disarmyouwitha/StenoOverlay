@@ -289,6 +289,7 @@ public struct LearnerModel: Equatable, Sendable {
     private(set) var observedContrasts: [String: ChordContrast] = [:]
     private(set) var instructionExposures: [String: Date] = [:]
     private(set) var transferResults: [String: ObservedTransfer] = [:]
+    private(set) var theoryApplications: [TheoryApplication.ID: TheoryApplicationResult] = [:]
     public private(set) var firstAttempts = 0
     public private(set) var firstTrySuccesses = 0
     private struct MotorSample: Equatable, Sendable {
@@ -352,6 +353,11 @@ public struct LearnerModel: Equatable, Sendable {
         if let transfer = event.transfer, let outline = event.outline, input.origin != .translatedText {
             transferResults[transfer.skillID, default: ObservedTransfer(lesson: transfer)]
                 .result.observe(observation, lesson: transfer, outline: outline, minimumDelay: parameters.delayedRecallSeconds)
+        }
+        if let application = event.theoryApplication {
+            theoryApplications[application.id, default: TheoryApplicationResult()].observe(
+                observation, application: application, outline: event.outline, minimumDelay: parameters.delayedRecallSeconds
+            )
         }
         for skill in Set(event.skillIDs) {
             var history = skills[skill, default: SkillHistory()]

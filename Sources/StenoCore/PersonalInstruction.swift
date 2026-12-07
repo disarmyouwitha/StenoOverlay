@@ -15,7 +15,8 @@ extension LearnerModel {
             let key = lesson.contrast.key
             let pattern = lesson.contrast.focus.strokes[0].mask
             guard let concept = exercises.first(where: { exercise in
-                guard let chord = exercise.target.outlines.first?.strokes.first else { return false }
+                guard let chord = exercise.target.outlines.first?.strokes.first,
+                      let domain = exercise.skills.first?.domain, [.initial, .final, .vowel].contains(domain) else { return false }
                 return exercise.instruction != nil && chord.mask & key.bit != 0 && chord.mask & ~pattern == 0
                     && !ids.contains(exercise.id) && (instructionExposures[exercise.id].map { $0 < miss.date } ?? true)
             }) else { continue }

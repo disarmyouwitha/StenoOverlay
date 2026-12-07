@@ -53,7 +53,7 @@ struct FoundationPacing {
     }
 
     func allows(_ exercise: ExerciseDefinition) -> Bool {
-        if stage == .openPractice || exercise.contrast != nil || exercise.transfer != nil { return true }
+        if stage == .openPractice || exercise.contrast != nil || exercise.transfer != nil || exercise.theoryApplication != nil { return true }
         if exercise.skills.first.flatMap({ learner.skills[$0.id] }) != nil { return true }
         if prepared(exercise) { return true }
         return exercise.foundationStage.map { $0.rawValue <= stage.rawValue } ?? false

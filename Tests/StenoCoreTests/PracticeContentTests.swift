@@ -42,6 +42,50 @@ final class PracticeContentTests: XCTestCase {
         XCTAssertThrowsError(try ImportedExerciseSet(name: "Missing field", data: Data("cat\n".utf8), format: .tsv))
     }
 
+    func testVerifiedLapwingConceptProgressesToApplicationAndDelayedCheck() throws {
+        let theory = LapwingTheory(bundledOutlines: ["sit": "SEUT", "pick": "PEUBG"])
+        let shortI = try XCTUnwrap(theory.foundationExercises().first { $0.cue == "Short I" })
+        let vocabulary = theory.vocabularyExercises(for: ["sit", "pick"], maximumStrokes: 1)
+        let catalog = [shortI] + vocabulary
+        var learner = LearnerModel()
+        let date = Date(timeIntervalSince1970: 2000)
+        let episode = UUID()
+        func observe(_ exercise: ExerciseDefinition, assistance: Assistance, date: Date, episode: UUID) {
+            var event = PracticeEvent(studentID: "local", sessionID: episode, kind: .answerSubmitted, exerciseID: exercise.id)
+            event.date = date
+            event.attemptNumber = 1
+            event.target = exercise.target
+            event.outline = exercise.target.outlines.first
+            event.skillIDs = exercise.skills.map(\.id)
+            event.correct = true
+            event.assistance = assistance
+            event.input = InputProvenance(origin: .ploverHID, timing: .completedStroke)
+            event.theoryApplication = exercise.theoryApplication
+            learner.observe(event)
+        }
+        var state = AdaptiveState(seed: 1)
+        XCTAssertTrue(AdaptiveTrainer().recommend(from: [shortI], learner: learner, at: date, state: &state)?.showInitialHint == true)
+        observe(shortI, assistance: .full, date: date, episode: episode)
+        XCTAssertNil(learner.theoryApplication(from: catalog, at: date, episode: episode, excludingRecent: []))
+        for _ in 0..<2 { observe(shortI, assistance: .none, date: date, episode: episode) }
+
+        let local = try PloverDictionary(name: "personal", json: Data(#"{"P-BG":"pick"}"#.utf8))
+        let preferred = DictionaryResolver(dictionaries: [local]).overlayVocabulary(catalog, extraLimit: 0, maximumStrokes: 3)
+        let application = try XCTUnwrap(learner.theoryApplication(from: preferred, at: date, episode: episode, excludingRecent: []))
+        XCTAssertEqual(application.exercise.cue, "sit")
+        XCTAssertEqual(application.exercise.theoryApplication?.stage, .unfamiliarWord)
+        XCTAssertFalse(application.showInitialHint)
+        observe(application.exercise, assistance: .none, date: date, episode: episode)
+        let tomorrow = date.addingTimeInterval(86_400)
+        XCTAssertNil(learner.theoryApplication(from: preferred, at: tomorrow, episode: episode, excludingRecent: []))
+        let returned = UUID()
+        let delayed = try XCTUnwrap(learner.theoryApplication(from: preferred, at: tomorrow, episode: returned, excludingRecent: []))
+        XCTAssertEqual(delayed.exercise.theoryApplication?.stage, .delayedCheck)
+        XCTAssertFalse(delayed.showInitialHint)
+        observe(delayed.exercise, assistance: .none, date: tomorrow, episode: returned)
+        XCTAssertNil(learner.theoryApplication(from: preferred, at: tomorrow, episode: returned, excludingRecent: []))
+    }
+
     func testLapwingProviderSeparatesConceptAndDictionaryContext() throws {
         let theory = LapwingTheory(bundledOutlines: ["cat": "KAT", "cats": "KAT/-S"])
         XCTAssertEqual(theory.recommendedOutline(for: "CAT"), Outline("KAT"))

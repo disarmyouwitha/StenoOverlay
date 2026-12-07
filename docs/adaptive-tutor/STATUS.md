@@ -25,6 +25,7 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 | 16 | `codex/adaptive-tutor-phase-16` | branch tip | Repeated same-device contrast checks and guided diagnosis after transfer misses |
 | 17 | `codex/adaptive-tutor-phase-17` | branch tip | Replayable physical timing baselines and recurring activation order for comparable chords |
 | 18 | `codex/adaptive-tutor-phase-18` | branch tip | Personal response-time baselines and accurate-but-hesitant reinforcement |
+| 19 | `codex/adaptive-tutor-phase-19` | branch tip | Verified Lapwing lessons with independent practice and delayed application |
 
 ## Automated validation
 
@@ -37,6 +38,8 @@ Phase 14 keeps the beginner sequence while letting the learner advance on materi
 - The core checks include schema v1 migration, 8,000-event deterministic replay, WAL backup, rollback and idempotence checks, alternative outlines, timed multistroke evidence and synthetic learners.
 - The native runtime test exercised the actual macOS practice session with temporary data and simulated input. Repeated omitted final `-T` selected a `-T` probe, saved its rationale, and sustained correct attempts cleared the device-specific diagnostic. The same suite verified restart recovery, controls, imports, preserved legacy slots, input decoders and dictation clock separation.
 - Universal arm64 and x86_64 builds passed at each checkpoint, through Phase 13. The final bundle passed strict signature verification.
+
+Lapwing lesson explanations are original. The mappings were checked against the [Lapwing theory guide](https://lapwing.aerick.ca/Appendix-D.html) and [suffix key chapter](https://lapwing.aerick.ca/Chapter-14.html). Application outlines come from the bundled MIT-licensed dictionary.
 
 ## Remaining validation and scope
 
